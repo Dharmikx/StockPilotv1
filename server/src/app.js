@@ -1,0 +1,167 @@
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { isIP } from 'node:net';
+
+import api from './routes/api.js';
+import { connectDB } from './lib/db.js';
+
+const app = express();
+
+app.disable('x-powered-by');
+app.use(helmet());
+
+// Read the exact origins configured by the deployment environment.
+function getConfiguredOrigins() {
+  return (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((value) => {
+      try {
+        return new URL(value.trim()).origin;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+// In development, allow Vite clients on a private IPv4 network.
+// This is deliberately restricted to HTTP + Vite's configured port.
+function isPrivateIPv4(hostname) {
+  if (isIP(hostname) !== 4) return false;
+
+  const octets = hostname.split('.').map(Number);
+  const [a, b] = octets;
+
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function isAllowedOrigin(origin) {
+  // Requests from curl, Postman and server-to-server clients may have no Origin.
+  if (!origin) return true;
+
+  let parsedOrigin;
+
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  if (getConfiguredOrigins().includes(parsedOrigin.origin)) {
+    return true;
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
+    const isLocalDevelopmentOrigin =
+      parsedOrigin.protocol === 'http:' &&
+      parsedOrigin.port === '5173' &&
+      (
+        parsedOrigin.hostname === 'localhost' ||
+        parsedOrigin.hostname === '127.0.0.1' ||
+        isPrivateIPv4(parsedOrigin.hostname)
+      );
+
+    if (isLocalDevelopmentOrigin) return true;
+  }
+
+  return false;
+}
+
+// CORS must use the same origin policy as the write-request guard below.
+// Do not use '*' because this application uses credentialed cookies.
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, isAllowedOrigin(origin));
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}));
+
+app.use(express.json({ limit: '128kb' }));
+
+// Protect state-changing requests from unapproved browser origins.
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return next();
+  }
+
+  const origin = req.get('origin');
+
+  if (!isAllowedOrigin(origin)) {
+    return res.status(403).json({
+      error: 'Origin not allowed',
+      receivedOrigin: origin || null
+    });
+  }
+
+  return next();
+});
+
+app.use(cookieParser());
+
+// Apply limits to authentication only; the workspace loads many resources concurrently.
+app.use('/api/auth', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (req, res) => res.status(429).json({
+    error: 'Authentication rate limit reached. Retry after the window.'
+  })
+}));
+
+app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+
+app.use('/api', async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    next(error);
+  }
+}, api);
+
+app.use((req, res) => res.status(404).json({ error: 'Route not found' }));
+
+app.use((err, req, res, next) => {
+  if (err.code === 11000) {
+    const field = Object.keys(err.keyPattern || {})[0];
+    return res.status(409).json({
+      error: field
+        ? `${field} already exists`
+        : 'A record with this value already exists'
+    });
+  }
+
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET'].includes(err.code)) {
+    return res.status(503).json({
+      error: 'Database or email service is unreachable. Check the API terminal and service configuration.'
+    });
+  }
+
+  if (err.name === 'ValidationError') {
+    return res.status(400).json({ error: err.message });
+  }
+
+  if (err.name === 'CastError') {
+    return res.status(400).json({ error: 'Invalid identifier' });
+  }
+
+  const status = err.status || 500;
+
+  if (status >= 500) console.error(err);
+
+  return res.status(status).json({
+    error: status >= 500 ? 'Internal server error' : err.message
+  });
+});
+
+export default app;
