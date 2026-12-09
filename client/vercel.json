@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://stock-pilotv1-fkic.vercel.app/"
+      "destination": "https://REPLACE-WITH-API-DOMAIN.vercel.app/api/:path*"
     },
     {
       "source": "/(.*)",
