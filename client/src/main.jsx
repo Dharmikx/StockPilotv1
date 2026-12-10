@@ -2,7 +2,8 @@ import React,{useEffect,useState} from 'react';
 import{createRoot}from'react-dom/client';
 import{Boxes,LayoutDashboard,Package,Warehouse,Truck,ClipboardList,ArrowLeftRight,History,LogOut,Plus,AlertTriangle,Menu,RefreshCw,Bell,CheckCircle2}from'lucide-react';
 import './style.css';
-const API=(import.meta.env.VITE_API_URL||'')+'/api';
+const base = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API = `${base}/api`;
 async function request(path,method='GET',body){
  const response=await fetch(API+path,{method,credentials:'include',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
  const raw=await response.text();
