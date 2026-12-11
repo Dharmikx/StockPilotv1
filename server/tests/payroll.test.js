@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateLeaveDays, calculatePayslip } from '../src/lib/payroll.js';
+import { calculateLeaveDays, calculatePayslip, computeAccruedPayrollToDate } from '../src/lib/payroll.js';
 
 test('leave day calculator supports full days, half days, and rejects invalid ranges', () => {
   assert.equal(calculateLeaveDays('2026-12-10', '2026-12-12', false), 3);
@@ -58,3 +58,102 @@ test('payroll calculation prorates attendance, overtime, statutory PF/ESI, and a
   assert.equal(payslip.totalDeductions, 2760);
   assert.equal(payslip.netPay, 19290);
 });
+
+test('employee joined in December receives zero salary when computing October payroll', () => {
+  const employee = {
+    _id: 'emp2',
+    employeeCode: 'EMP-102',
+    name: 'December Joiner',
+    department: 'Production',
+    dateOfJoining: new Date('2026-12-11T00:00:00Z'),
+    salaryStructure: {
+      basic: 15000,
+      hra: 6000,
+      conveyance: 1600,
+      specialAllowance: 2400,
+      pfEmployeePercent: 12,
+      pfEmployerPercent: 12,
+      esiEmployeePercent: 0.75,
+      esiEmployerPercent: 3.25,
+      professionalTax: 200,
+      tdsMonthly: 500,
+    },
+  };
+
+  const octPayslip = calculatePayslip({
+    employee,
+    month: 10,
+    year: 2026,
+    attendanceRecords: [],
+    approvedLeaves: [],
+    workingDays: 26,
+    activeAdvance: { amount: 5000, recoveredAmount: 0, monthlyRecovery: 1000 },
+  });
+
+  assert.equal(octPayslip.paidDays, 0);
+  assert.equal(octPayslip.presentDays, 0);
+  assert.equal(octPayslip.grossPay, 0);
+  assert.equal(octPayslip.totalDeductions, 0);
+  assert.equal(octPayslip.netPay, 0);
+  assert.equal(octPayslip.employerContributions.pfEmployer, 0);
+});
+
+test('mid-month joiner without attendance is prorated from date of joining', () => {
+  const employee = {
+    _id: 'emp3',
+    employeeCode: 'EMP-103',
+    name: 'Mid Month Joiner',
+    department: 'Quality Control',
+    dateOfJoining: new Date('2026-10-17T00:00:00Z'), // 15 calendar days out of 31 in Oct
+    salaryStructure: {
+      basic: 20000,
+      hra: 6000,
+      conveyance: 0,
+      specialAllowance: 0,
+      pfEmployeePercent: 0,
+      pfEmployerPercent: 0,
+      esiEmployeePercent: 0,
+      esiEmployerPercent: 0,
+      professionalTax: 0,
+      tdsMonthly: 0,
+    },
+  };
+
+  const payslip = calculatePayslip({
+    employee,
+    month: 10,
+    year: 2026,
+    attendanceRecords: [],
+    approvedLeaves: [],
+    workingDays: 26,
+  });
+
+  assert.ok(payslip.paidDays > 0 && payslip.paidDays < 26);
+  assert.ok(payslip.grossPay > 0 && payslip.grossPay < 26000);
+});
+
+test('accrued payroll to date reflects elapsed month days and excludes future joiners', () => {
+  const employees = [
+    {
+      _id: 'e1',
+      status: 'active',
+      dateOfJoining: new Date('2026-01-01T00:00:00Z'),
+      salaryStructure: { basic: 20000, hra: 8000, conveyance: 1500, specialAllowance: 1500 }, // 31000/mo
+    },
+    {
+      _id: 'e2',
+      status: 'active',
+      dateOfJoining: new Date('2026-12-20T00:00:00Z'), // future joiner relative to Dec 12
+      salaryStructure: { basic: 30000, hra: 0, conveyance: 0, specialAllowance: 0 },
+    },
+  ];
+  const accrued = computeAccruedPayrollToDate({
+    employees,
+    attendanceRecords: [],
+    approvedLeaves: [],
+    asOfDate: new Date('2026-12-12T00:00:00Z'),
+  });
+  // 12 days out of 31 in Dec * 31000 = 12000; future joiner = 0
+  assert.equal(accrued, 12000);
+});
+

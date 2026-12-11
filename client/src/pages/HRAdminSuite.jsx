@@ -33,9 +33,10 @@ const HR_TABS = [
   { id: 'notices', label: 'Notices & Helpdesk', icon: Megaphone, selfService: true },
 ];
 
-export default function HRAdminSuite({ activeTab = 'overview', onTabChange, request }) {
+export default function HRAdminSuite({ activeTab = 'overview', onTabChange, request, featureFlags = {} }) {
   const [tab, setTab] = useState(activeTab);
   const [boot, setBoot] = useState(null);
+  const [appUsers, setAppUsers] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [payrollRuns, setPayrollRuns] = useState([]);
@@ -74,7 +75,10 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
         request('/hr/tickets'),
       ];
       if (b.isHRAdmin) {
-        calls.push(request('/hr/performance'), request('/hr/trainings'), request('/hr/gate-passes'));
+        calls.push(request('/hr/users'));
+        if (featureFlags?.hrAdvanced !== false) {
+          calls.push(request('/hr/performance'), request('/hr/trainings'), request('/hr/gate-passes'));
+        }
       }
       const res = await Promise.all(calls);
       setAttendance(res[0].items || []);
@@ -84,9 +88,12 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
       setExpenses(res[4].items || []);
       setTickets(res[5].items || []);
       if (b.isHRAdmin) {
-        setReviews(res[6].items || []);
-        setTrainings(res[7].items || []);
-        setGatePasses(res[8].items || []);
+        setAppUsers(res[6]?.items || []);
+        if (featureFlags?.hrAdvanced !== false) {
+          setReviews(res[7]?.items || []);
+          setTrainings(res[8]?.items || []);
+          setGatePasses(res[9]?.items || []);
+        }
       }
     } catch (e) {
       setErr(e.message);
@@ -134,7 +141,7 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
     }, {}),
   ).map(([department, count]) => ({ department, count }));
 
-  const visibleTabs = HR_TABS.filter((t) => isHR || t.selfService);
+  const visibleTabs = HR_TABS.filter((t) => (isHR || t.selfService) && (featureFlags?.hrAdvanced !== false || !['performance', 'admin'].includes(t.id)));
 
   return (
     <div className="suite-wrap">
@@ -274,6 +281,8 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
                   department: f.department,
                   designation: f.designation,
                   employmentType: f.employmentType,
+                  dateOfJoining: f.dateOfJoining || undefined,
+                  userId: f.userId || undefined,
                   shiftId: f.shiftId || undefined,
                   reportingManagerId: f.reportingManagerId || undefined,
                   workLocation: f.workLocation,
@@ -307,6 +316,16 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
               <label>Phone<input name="phone" placeholder="+91 98..." /></label>
               <label>Department<input name="department" required defaultValue="Production" /></label>
               <label>Designation<input name="designation" required defaultValue="CNC Operator" /></label>
+              <label>Date of Joining<input name="dateOfJoining" type="date" required defaultValue={todayISO()} /></label>
+              <label>
+                Link App Login (for Worker Portal / Self-Service)
+                <select name="userId">
+                  <option value="">Not linked yet</option>
+                  {appUsers.map((u) => (
+                    <option key={u._id} value={u._id}>{u.name} ({u.role.replaceAll('_', ' ')})</option>
+                  ))}
+                </select>
+              </label>
               <label>
                 Employment Type
                 <select name="employmentType">
@@ -374,10 +393,38 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
           {selectedEmp && (
             <section className="panel">
               <div className="section-heading">
-                <h3>{selectedEmp.name} ({selectedEmp.employeeCode}) — Onboarding &amp; Statutory Details</h3>
+                <h3>{selectedEmp.name} ({selectedEmp.employeeCode}) — Onboarding, Joining Date &amp; Login Link</h3>
                 <button type="button" className="small" onClick={() => setSelectedEmp(null)}>Close</button>
               </div>
-              <p className="muted">PAN: {selectedEmp.pan || '—'} · UAN: {selectedEmp.uan || '—'} · Bank: {selectedEmp.bankName || '—'} {selectedEmp.bankAccountNumber || ''}</p>
+              <p className="muted">Joined: {fmtDate(selectedEmp.dateOfJoining)} · PAN: {selectedEmp.pan || '—'} · UAN: {selectedEmp.uan || '—'} · Bank: {selectedEmp.bankName || '—'} {selectedEmp.bankAccountNumber || ''}</p>
+              <form
+                className="form-grid"
+                style={{ marginBottom: 14 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = Object.fromEntries(new FormData(e.currentTarget));
+                  runAction(async () => {
+                    const updated = await request(`/hr/employees/${selectedEmp._id}`, 'PATCH', {
+                      dateOfJoining: f.dateOfJoining || undefined,
+                      userId: f.userId || null,
+                    });
+                    setSelectedEmp(updated);
+                  }, 'Employee joining date & login link updated.');
+                }}
+              >
+                <label>
+                  Date of Joining
+                  <input name="dateOfJoining" type="date" defaultValue={selectedEmp.dateOfJoining ? new Date(selectedEmp.dateOfJoining).toISOString().slice(0, 10) : todayISO()} />
+                </label>
+                <label>
+                  Linked App User (for Worker Portal)
+                  <select name="userId" defaultValue={selectedEmp.userId || ''}>
+                    <option value="">Unlinked</option>
+                    {appUsers.map((u) => <option key={u._id} value={u._id}>{u.name} ({u.email})</option>)}
+                  </select>
+                </label>
+                <button className="primary" style={{ alignSelf: 'end' }} disabled={busy}>Update Link &amp; Date</button>
+              </form>
               <div style={{ display: 'grid', gap: 8 }}>
                 {(selectedEmp.onboardingChecklist || []).map((item, idx) => (
                   <label key={idx} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -714,7 +761,7 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
                       <tr key={item.employeeCode}>
                         <td className="mono">{item.employeeCode}</td>
                         <td><strong>{item.employeeName}</strong><small style={{ display: 'block' }}>{item.department}</small></td>
-                        <td>{item.paidDays} / {item.lopDays}</td>
+                        <td>{item.paidDays === 0 && item.grossPay === 0 ? <span className="pill">Not joined in period</span> : `${item.paidDays} / ${item.lopDays}`}</td>
                         <td className="num">{money(item.earnings?.overtimePay)}</td>
                         <td className="num">{money(item.grossPay)}</td>
                         <td className="num">{money(item.totalDeductions)}</td>

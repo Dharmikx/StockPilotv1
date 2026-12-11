@@ -20,6 +20,7 @@ import {
   User,
   Ledger,
   Voucher,
+  Organization,
   WorkflowNotification,
   AuditLog,
 } from '../models/index.js';
@@ -44,8 +45,116 @@ const text = z.string().trim().min(1).max(160);
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format');
 
 async function resolveMyEmployee(req) {
-  return Employee.findOne({ organizationId: org(req), userId: req.user.id }).lean();
+  const organizationId = org(req);
+  let emp = await Employee.findOne({ organizationId, userId: req.user.id }).lean();
+  if (!emp) {
+    const user = await User.findOne({ _id: req.user.id, organizationId }).select('email').lean();
+    if (user?.email) {
+      emp = await Employee.findOneAndUpdate(
+        { organizationId, email: user.email, userId: null },
+        { $set: { userId: req.user.id } },
+        { new: true },
+      ).lean();
+    }
+  }
+  return emp;
 }
+
+async function requireHRAdvanced(req, res, next) {
+  const company = await Organization.findById(org(req)).select('featureFlags').lean();
+  if (company?.featureFlags?.hrAdvanced === false) {
+    return next(Object.assign(new Error('Advanced HR & Admin modules are disabled in company Settings'), { status: 403 }));
+  }
+  return next();
+}
+
+// Worker / Employee self-service endpoint: strictly scoped to own working days, OT, salary, leaves, complaints & notices.
+router.get('/worker-portal', asyncRoute(async (req, res) => {
+  const organizationId = org(req);
+  const now = new Date();
+  const month = Math.max(1, Math.min(12, Number(req.query.month) || now.getMonth() + 1));
+  const year = Math.max(2020, Math.min(2100, Number(req.query.year) || now.getFullYear()));
+  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+
+  const employee = await resolveMyEmployee(req);
+  const [announcements, tickets, holidays, notifications] = await Promise.all([
+    Announcement.find({ organizationId }).sort({ pinned: -1, createdAt: -1 }).limit(30).lean(),
+    AdminTicket.find({ organizationId, createdBy: req.user.id }).sort({ createdAt: -1 }).limit(50).lean(),
+    Holiday.find({ organizationId, date: { $regex: `^${year}-` } }).sort({ date: 1 }).lean(),
+    WorkflowNotification.find({ organizationId, recipientId: req.user.id }).sort({ createdAt: -1 }).limit(30).lean(),
+  ]);
+
+  if (!employee) {
+    return res.json({
+      linked: false,
+      month,
+      year,
+      employee: null,
+      attendanceSummary: { totalDaysMarked: 0, presentDays: 0, halfDays: 0, absentDays: 0, overtimeHours: 0, records: [] },
+      payslips: [],
+      leaves: [],
+      tickets,
+      announcements,
+      holidays,
+      notifications,
+    });
+  }
+
+  const [attendanceRecords, leaves, payrollRuns] = await Promise.all([
+    Attendance.find({ organizationId, employeeId: employee._id, date: { $regex: `^${prefix}` } }).populate('shiftId', 'name startTime endTime').sort({ date: -1 }).lean(),
+    LeaveRequest.find({ organizationId, employeeId: employee._id }).sort({ createdAt: -1 }).limit(50).lean(),
+    PayrollRun.find({ organizationId, 'items.employeeId': employee._id }).sort({ year: -1, month: -1 }).limit(12).lean(),
+  ]);
+
+  const presentDays = attendanceRecords.filter((a) => ['present', 'on_duty', 'week_off', 'holiday'].includes(a.status)).length;
+  const halfDays = attendanceRecords.filter((a) => a.status === 'half_day').length;
+  const absentDays = attendanceRecords.filter((a) => a.status === 'absent').length;
+  const overtimeHours = roundMoney(attendanceRecords.reduce((s, a) => s + Number(a.overtimeHours || 0), 0));
+
+  const payslips = payrollRuns
+    .map((run) => {
+      const item = run.items.find((i) => String(i.employeeId) === String(employee._id));
+      return item ? { month: run.month, year: run.year, status: run.status, ...item } : null;
+    })
+    .filter(Boolean);
+
+  res.json({
+    linked: true,
+    month,
+    year,
+    employee: {
+      _id: employee._id,
+      employeeCode: employee.employeeCode,
+      name: employee.name,
+      department: employee.department,
+      designation: employee.designation,
+      dateOfJoining: employee.dateOfJoining,
+      workLocation: employee.workLocation,
+      leaveBalances: employee.leaveBalances,
+      salaryStructure: employee.salaryStructure,
+    },
+    attendanceSummary: {
+      totalDaysMarked: attendanceRecords.length,
+      workingDaysTotal: roundMoney(presentDays + halfDays * 0.5),
+      presentDays,
+      halfDays,
+      absentDays,
+      overtimeHours,
+      records: attendanceRecords,
+    },
+    payslips,
+    leaves,
+    tickets,
+    announcements,
+    holidays,
+    notifications,
+  });
+}));
+
+router.get('/users', canHR, asyncRoute(async (req, res) => {
+  const items = await User.find({ organizationId: org(req), emailVerified: true }).select('name email username role').sort({ name: 1 }).lean();
+  res.json({ items });
+}));
 
 router.get('/bootstrap', asyncRoute(async (req, res) => {
   const organizationId = org(req);
@@ -172,6 +281,8 @@ router.patch('/employees/:id', canHR, asyncRoute(async (req, res) => {
     department: text.optional(),
     designation: text.optional(),
     status: z.enum(['active', 'probation', 'on_notice', 'exited']).optional(),
+    dateOfJoining: z.string().optional(),
+    userId: id.nullable().optional(),
     shiftId: id.nullable().optional(),
     reportingManagerId: id.nullable().optional(),
     salaryStructure: z.object({
@@ -401,8 +512,11 @@ router.post('/payroll/run', canHR, asyncRoute(async (req, res) => {
     const empAtt = attendance.filter((a) => String(a.employeeId) === String(emp._id));
     const empLeaves = leaves.filter((l) => String(l.employeeId) === String(emp._id));
     const adv = advances.find((a) => String(a.employeeId) === String(emp._id));
+    if (d.dateOfJoining) d.dateOfJoining = new Date(d.dateOfJoining);
     return calculatePayslip({
       employee: emp,
+      month: d.month,
+      year: d.year,
       attendanceRecords: empAtt,
       approvedLeaves: empLeaves,
       holidaysCount: holidays,
@@ -589,11 +703,11 @@ router.patch('/expenses/:id/decision', canHR, asyncRoute(async (req, res) => {
   res.json(doc);
 }));
 
-router.get('/performance', canHR, asyncRoute(async (req, res) => {
+router.get('/performance', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   res.json({ items: await PerformanceReview.find({ organizationId: org(req) }).populate('employeeId', 'employeeCode name department').sort({ createdAt: -1 }).lean() });
 }));
 
-router.post('/performance', canHR, asyncRoute(async (req, res) => {
+router.post('/performance', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     employeeId: id,
     cycle: text,
@@ -606,11 +720,11 @@ router.post('/performance', canHR, asyncRoute(async (req, res) => {
   res.status(201).json(await PerformanceReview.create({ ...d, reviewerId: req.user.id, organizationId: org(req) }));
 }));
 
-router.get('/trainings', canHR, asyncRoute(async (req, res) => {
+router.get('/trainings', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   res.json({ items: await TrainingRecord.find({ organizationId: org(req) }).populate('employeeId', 'employeeCode name department').sort({ createdAt: -1 }).lean() });
 }));
 
-router.post('/trainings', canHR, asyncRoute(async (req, res) => {
+router.post('/trainings', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     employeeId: id,
     title: text,
@@ -625,11 +739,11 @@ router.post('/trainings', canHR, asyncRoute(async (req, res) => {
   res.status(201).json(await TrainingRecord.create({ ...d, organizationId: org(req) }));
 }));
 
-router.get('/assets', canHR, asyncRoute(async (req, res) => {
+router.get('/assets', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   res.json({ items: await CompanyAsset.find({ organizationId: org(req) }).populate('assignedTo', 'employeeCode name').sort({ createdAt: -1 }).lean() });
 }));
 
-router.post('/assets', canHR, asyncRoute(async (req, res) => {
+router.post('/assets', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     assetTag: text,
     name: text,
@@ -649,7 +763,7 @@ router.post('/assets', canHR, asyncRoute(async (req, res) => {
   }));
 }));
 
-router.patch('/assets/:id', canHR, asyncRoute(async (req, res) => {
+router.patch('/assets/:id', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({ assignedTo: id.nullable().optional(), status: z.enum(['available', 'assigned', 'maintenance', 'retired']).optional(), condition: z.enum(['new', 'good', 'fair', 'repair', 'retired']).optional() }), req.body);
   const asset = await owned(CompanyAsset, req.params.id, org(req));
   if (d.assignedTo) await owned(Employee, d.assignedTo, org(req));
@@ -660,11 +774,11 @@ router.patch('/assets/:id', canHR, asyncRoute(async (req, res) => {
   res.json(asset);
 }));
 
-router.get('/gate-passes', canHR, asyncRoute(async (req, res) => {
+router.get('/gate-passes', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   res.json({ items: await GatePass.find({ organizationId: org(req) }).populate('hostEmployeeId', 'name employeeCode').sort({ inTime: -1 }).limit(200).lean() });
 }));
 
-router.post('/gate-passes', canHR, asyncRoute(async (req, res) => {
+router.post('/gate-passes', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     passType: z.enum(['visitor', 'material_out', 'vehicle', 'contractor']).default('visitor'),
     personName: text,
@@ -682,7 +796,7 @@ router.post('/gate-passes', canHR, asyncRoute(async (req, res) => {
   res.status(201).json(await GatePass.create({ ...d, passNumber, organizationId: org(req), loggedBy: req.user.id }));
 }));
 
-router.patch('/gate-passes/:id/checkout', canHR, asyncRoute(async (req, res) => {
+router.patch('/gate-passes/:id/checkout', canHR, requireHRAdvanced, asyncRoute(async (req, res) => {
   const gp = await owned(GatePass, req.params.id, org(req));
   gp.status = 'out';
   gp.outTime = new Date();

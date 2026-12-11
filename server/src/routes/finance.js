@@ -10,6 +10,7 @@ import {
   Voucher,
   Customer,
   Supplier,
+  Organization,
   AuditLog,
 } from '../models/index.js';
 import { permit } from '../middleware/auth.js';
@@ -28,6 +29,14 @@ const router = Router();
 const org = (req) => req.user.organizationId;
 const finRoles = ['owner', 'admin', 'finance_manager', 'accountant'];
 const canFin = permit(...finRoles);
+
+async function requireFinanceAdvanced(req, res, next) {
+  const company = await Organization.findById(org(req)).select('featureFlags').lean();
+  if (company?.featureFlags?.financeAdvanced === false) {
+    return next(Object.assign(new Error('Advanced Finance modules are disabled in company Settings'), { status: 403 }));
+  }
+  return next();
+}
 
 const parse = (schema, body) => {
   const result = schema.safeParse(body);
@@ -183,18 +192,18 @@ router.post('/ledgers/sync-parties', canFin, asyncRoute(async (req, res) => {
   res.json({ synced: created.length, items: created });
 }));
 
-router.post('/cost-categories', canFin, asyncRoute(async (req, res) => {
+router.post('/cost-categories', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({ name: text, allocateRevenue: z.boolean().default(true), allocateNonRevenue: z.boolean().default(false) }), req.body);
   res.status(201).json(await CostCategory.create({ ...d, organizationId: org(req) }));
 }));
 
-router.post('/cost-centres', canFin, asyncRoute(async (req, res) => {
+router.post('/cost-centres', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({ name: text, categoryId: id.optional(), parentName: z.string().default('Primary') }), req.body);
   if (d.categoryId) await owned(CostCategory, d.categoryId, org(req));
   res.status(201).json(await CostCentre.create({ ...d, organizationId: org(req) }));
 }));
 
-router.post('/budgets', canFin, asyncRoute(async (req, res) => {
+router.post('/budgets', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const entry = z.object({ targetType: z.enum(['group', 'ledger']), groupId: id.optional(), ledgerId: id.optional(), amount: z.number().min(0) });
   const d = parse(z.object({
     name: text,
@@ -210,7 +219,7 @@ router.post('/budgets', canFin, asyncRoute(async (req, res) => {
   res.status(201).json(await FinanceBudget.create({ ...d, organizationId: org(req) }));
 }));
 
-router.post('/currencies', canFin, asyncRoute(async (req, res) => {
+router.post('/currencies', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({ code: z.string().trim().min(2).max(6).toUpperCase(), symbol: text, name: text, exchangeRate: z.number().positive(), isBase: z.boolean().default(false) }), req.body);
   res.status(201).json(await Currency.create({ ...d, organizationId: org(req) }));
 }));
@@ -554,7 +563,7 @@ router.get('/reports/tds', canFin, asyncRoute(async (req, res) => {
   });
 }));
 
-router.get('/reports/cost-centres', canFin, asyncRoute(async (req, res) => {
+router.get('/reports/cost-centres', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const [centres, vouchers] = await Promise.all([
     CostCentre.find({ organizationId: org(req) }).populate('categoryId', 'name').lean(),
     Voucher.find({ organizationId: org(req), status: 'posted', isOptional: false }).lean(),
@@ -573,7 +582,7 @@ router.get('/reports/cost-centres', canFin, asyncRoute(async (req, res) => {
   res.json({ items: Array.from(map.values()) });
 }));
 
-router.get('/reports/budget-variance', canFin, asyncRoute(async (req, res) => {
+router.get('/reports/budget-variance', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const [budgets, data] = await Promise.all([
     FinanceBudget.find({ organizationId: org(req) }).lean(),
     loadFinanceData(org(req)),
@@ -607,7 +616,7 @@ router.get('/reports/budget-variance', canFin, asyncRoute(async (req, res) => {
   res.json({ items: results });
 }));
 
-router.get('/brs', canFin, asyncRoute(async (req, res) => {
+router.get('/brs', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const organizationId = org(req);
   const bankGroups = await AccountGroup.find({ organizationId, name: { $in: ['Bank Accounts', 'Bank OD A/c'] } }).select('_id').lean();
   const bankLedgers = await Ledger.find({ organizationId, groupId: { $in: bankGroups.map((g) => g._id) } }).lean();
@@ -641,7 +650,7 @@ router.get('/brs', canFin, asyncRoute(async (req, res) => {
   res.json({ bankLedgers, entries });
 }));
 
-router.patch('/brs/reconcile', canFin, asyncRoute(async (req, res) => {
+router.patch('/brs/reconcile', canFin, requireFinanceAdvanced, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     voucherId: id,
     entryId: id,

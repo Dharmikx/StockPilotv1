@@ -15,11 +15,13 @@ import {
   X,
 } from 'lucide-react';
 import './style.css';
-import { DOMAIN_GROUPS, MODULES, isModuleVisible } from './config/navigation.js';
+import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } from './config/navigation.js';
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import FinanceSuite from './pages/FinanceSuite.jsx';
 import HRAdminSuite from './pages/HRAdminSuite.jsx';
+import WorkerPortal from './pages/WorkerPortal.jsx';
+import DashboardHub from './pages/DashboardHub.jsx';
 import {
   ReceivingForm,
   ManufacturingPage,
@@ -112,8 +114,13 @@ function App() {
     }
   };
 
-  const load = async () => {
+  const load = async (activeUser = user) => {
     try {
+      if (activeUser?.role === 'worker') {
+        const companyRes = await request('/company').catch(() => ({}));
+        setData((prev) => ({ ...prev, company: companyRes }));
+        return;
+      }
       const endpoints = [
         'dashboard', 'products', 'warehouses', 'suppliers', 'stock', 'movements', 'purchase-orders',
         'operators', 'company', 'team', 'customers', 'machines', 'materiallots', 'drawings',
@@ -139,7 +146,7 @@ function App() {
     request('/auth/me')
       .then(async (r) => {
         setUser(r.user);
-        await load();
+        await load(r.user);
         const n = await request('/notifications').catch(() => ({ items: [] }));
         setInbox(n.items || []);
         setPopup((n.items || []).find((x) => !x.readAt) || null);
@@ -177,7 +184,7 @@ function App() {
       const r = await request('/auth/' + endpoint, 'POST', d);
       if (r.user) {
         setUser(r.user);
-        await load();
+        await load(r.user);
         const n = await request('/notifications').catch(() => ({ items: [] }));
         setInbox(n.items || []);
         setPopup((n.items || []).find((x) => !x.readAt) || null);
@@ -193,7 +200,8 @@ function App() {
     }
   }
 
-  const visibleModules = useMemo(() => MODULES.filter((m) => isModuleVisible(m, user)), [user]);
+  const featureFlags = data.company?.company?.featureFlags || {};
+  const visibleModules = useMemo(() => MODULES.filter((m) => isModuleVisible(m, user, featureFlags)), [user, featureFlags]);
 
   function openModule(mod) {
     setPage(mod.page);
@@ -264,9 +272,14 @@ function App() {
                 <label>Username<input name="username" required minLength={3} /></label>
                 <label>Requested department / role
                   <SearchSelect name="requestedRole" required>
-                    <option value="production_user">Production</option>
+                    <option value="worker">Worker / Labourer / Machine Operator</option>
+                    <option value="production_supervisor">Production Supervisor</option>
+                    <option value="production_manager">Production Manager</option>
+                    <option value="production_user">Production User</option>
                     <option value="qc_inspector">QC Inspector</option>
                     <option value="quality_manager">Quality Manager</option>
+                    <option value="store_supervisor">Store Supervisor</option>
+                    <option value="store_manager">Store Manager</option>
                     <option value="store_user">Store / Toolroom</option>
                     <option value="finance_manager">Finance Manager</option>
                     <option value="accountant">Accountant</option>
@@ -298,7 +311,40 @@ function App() {
   }
 
   const ownerAdmin = ['owner', 'admin'].includes(user.role);
-  const notificationPage = (n) => (n.kind === 'requisition' && user.role === 'store_user' ? 'Material Issues' : n.targetPage);
+
+  // Workers / Labourers / Machine Operators see ONLY their dedicated self-service portal.
+  if (user.role === 'worker') {
+    return (
+      <div className="erp-shell" style={{ display: 'block' }}>
+        <main className="erp-main" style={{ margin: '0 auto', maxWidth: 1280 }}>
+          <header className="erp-topbar">
+            <div className="erp-top-left">
+              <div className="erp-brand-logo" style={{ color: '#0f172a' }}><Boxes size={22} /> <span>StockPilot · Worker Portal</span></div>
+            </div>
+            <div className="top-actions">
+              <span className="tag">Worker / Operator</span>
+              <button
+                type="button"
+                className="small"
+                onClick={async () => {
+                  try { await request('/auth/logout', 'POST'); } catch {}
+                  setUser(null);
+                  setData({});
+                  setPage('Dashboard');
+                }}
+              >
+                <LogOut size={15} /> Logout
+              </button>
+            </div>
+          </header>
+          <WorkerPortal request={request} user={user} />
+          <footer>StockPilot Worker Self-Service Portal</footer>
+        </main>
+      </div>
+    );
+  }
+  const isStore = ['store_user', 'store_supervisor', 'store_manager'].includes(user.role);
+  const notificationPage = (n) => (n.kind === 'requisition' && isStore ? 'Material Issues' : n.targetPage);
   const unread = inbox.filter((n) => !n.readAt).length;
   async function markRead(n) {
     try {
@@ -317,8 +363,8 @@ function App() {
   const orders = data['purchase-orders']?.items || [];
   const movements = data.movements?.items || [];
   const dashboard = data.dashboard || {};
-  const canCreateBasic = page === 'Products' ? ownerAdmin || user.permissions?.canCreateProduct : page === 'Suppliers' ? ownerAdmin || user.permissions?.canCreateSupplier : ownerAdmin || user.role === 'store_user';
-  const canEdit = ['owner', 'admin', 'store_user'].includes(user.role);
+  const canCreateBasic = page === 'Products' ? ownerAdmin || user.permissions?.canCreateProduct : page === 'Suppliers' ? ownerAdmin || user.permissions?.canCreateSupplier : ownerAdmin || isStore;
+  const canEdit = ownerAdmin || isStore;
   const select = (items, label = 'Select') => <><option value="">{label}</option>{items.map((x) => <option key={x._id} value={x._id}>{x.name}{x.sku ? ' · ' + x.sku : ''}</option>)}</>;
   const fields = { Products: [['name', 'Product name'], ['sku', 'SKU'], ['reorderPoint', 'Reorder point', 'number']], Warehouses: [['name', 'Warehouse name'], ['code', 'Warehouse code'], ['location', 'Location']], Suppliers: [['name', 'Supplier name'], ['email', 'Email', 'email'], ['phone', 'Phone']] };
 
@@ -541,111 +587,24 @@ function App() {
         {error && <div className="error banner" onClick={() => setError('')}>{error} <span>×</span></div>}
 
         {page === 'Dashboard' && (
-          <>
-            <div className="welcome">
-              <div>
-                <span className="eyebrow" style={{ color: '#93c5fd' }}>MANUFACTURING ERP COMMAND CENTER</span>
-                <h2>Welcome back, {user.name.split(' ')[0]}.</h2>
-                <p>Use the categorized sidebar, pinned modules below, or press <b>Ctrl+K</b> to jump directly to any Finance, HR, Production, Quality, or Store module.</p>
-              </div>
-              <button type="button" className="welcome-cta" onClick={() => setCmdOpen(true)}>
-                <Search size={16} /> Quick Find Module
-              </button>
-            </div>
-
-            <div className="metrics">
-              <div className="metric"><span>Active Products</span><strong className="num">{dashboard.products ?? 0}</strong><small>Catalog SKUs</small></div>
-              <div className="metric"><span>Warehouses</span><strong className="num">{dashboard.warehouses ?? 0}</strong><small>Storage plants</small></div>
-              <div className="metric"><span>Units in Stock</span><strong className="num">{dashboard.totalUnits ?? 0}</strong><small>Whole units on hand</small></div>
-              <div className="metric"><span>Open Purchase Orders</span><strong className="num">{dashboard.openOrders ?? 0}</strong><small>Awaiting receipt</small></div>
-            </div>
-
-            {pinnedModules.length > 0 && (
-              <section className="panel">
-                <div className="section-heading" style={{ marginBottom: 14 }}>
-                  <h3><Star size={16} /> Pinned Quick-Access Modules</h3>
-                  <span className="muted">Click ☆ on any card below to pin/unpin</span>
-                </div>
-                <div className="hub-grid">
-                  {pinnedModules.map((m) => {
-                    const Icon = m.icon;
-                    return (
-                      <div key={m.id} className="hub-card" onClick={() => openModule(m)} role="button" tabIndex={0}>
-                        <div className="hub-card-top">
-                          <span className="hub-icon"><Icon size={20} /></span>
-                          <button type="button" className="pin-btn pinned" title="Unpin" onClick={(e) => togglePin(m.id, e)}><Star size={14} fill="currentColor" /></button>
-                        </div>
-                        <strong>{m.label}</strong>
-                        <small>{m.desc}</small>
-                        <span className="hub-badge">{m.group}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            <section className="panel">
-              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 16 }}>
-                <h3>All ERP Modules by Department</h3>
-                <div className="tool-tabs" style={{ marginTop: 0 }}>
-                  {['All', ...DOMAIN_GROUPS.filter((g) => g.id !== 'Overview').map((g) => g.id)].map((d) => (
-                    <button key={d} type="button" className={hubDomain === d ? 'active' : ''} onClick={() => setHubDomain(d)}>{d}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="hub-grid">
-                {visibleModules
-                  .filter((m) => m.id !== 'Dashboard' && (hubDomain === 'All' || m.group === hubDomain))
-                  .map((m) => {
-                    const Icon = m.icon;
-                    const isPinned = pinnedIds.includes(m.id);
-                    return (
-                      <div key={m.id} className="hub-card" onClick={() => openModule(m)} role="button" tabIndex={0}>
-                        <div className="hub-card-top">
-                          <span className="hub-icon"><Icon size={20} /></span>
-                          <button type="button" className={`pin-btn ${isPinned ? 'pinned' : ''}`} title="Pin module" onClick={(e) => togglePin(m.id, e)}>
-                            <Star size={14} fill={isPinned ? 'currentColor' : 'none'} />
-                          </button>
-                        </div>
-                        <strong>{m.label}</strong>
-                        <small>{m.desc}</small>
-                        <span className="hub-badge">{m.group}</span>
-                      </div>
-                    );
-                  })}
-              </div>
-            </section>
-
-            <div className="columns">
-              <section className="panel">
-                <h3><AlertTriangle size={18} /> Low stock alerts</h3>
-                {dashboard.lowStock?.length ? (
-                  <div className="tablewrap"><table><thead><tr><th>Product</th><th>Warehouse</th><th>On hand</th><th>Threshold</th></tr></thead><tbody>{dashboard.lowStock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.warehouseId?.name}</td><td><span className="danger">{x.quantity}</span></td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div>
-                ) : (
-                  <p className="muted">No low-stock alerts in stocked warehouse locations.</p>
-                )}
-              </section>
-              <section className="panel">
-                <h3>Recent inventory activity</h3>
-                {dashboard.recentMovements?.length ? (
-                  dashboard.recentMovements.map((x) => (
-                    <div className="activity" key={x._id}><span className="activity-dot" /><div><b>{x.productId?.name || 'Product'}</b><small>{x.type.replaceAll('_', ' ')} · {date(x.createdAt)}</small></div><strong className={x.delta < 0 ? 'danger' : 'positive'}>{x.delta > 0 ? '+' : ''}{x.delta}</strong></div>
-                  ))
-                ) : (
-                  <p className="muted">Stock movements will appear here.</p>
-                )}
-              </section>
-            </div>
-          </>
+          <DashboardHub
+            user={user}
+            request={request}
+            onNavigate={openModule}
+            visibleModules={visibleModules}
+            pinnedIds={pinnedIds}
+            onTogglePin={togglePin}
+            onOpenSearch={() => setCmdOpen(true)}
+            legacyDashboard={dashboard}
+          />
         )}
 
         {page === 'Finance & Tally' && (
-          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} />
+          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} featureFlags={featureFlags} />
         )}
 
         {page === 'HR & Admin' && (
-          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} />
+          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} featureFlags={featureFlags} />
         )}
 
         {fields[page] && (
@@ -709,12 +668,84 @@ function App() {
         )}
 
         {page === 'Settings' && ownerAdmin && (
-          <section className="panel"><h3>Employee creation permissions</h3><div className="tablewrap"><table><thead><tr><th>Employee</th><th>Role</th><th>Create product / item</th><th>Create supplier</th></tr></thead><tbody>{(data.team?.items || []).map((u) => <tr key={u._id}><td>{u.name}</td><td>{u.role}</td>{['canCreateProduct', 'canCreateSupplier'].map((k) => <td key={k}><input className="permission-switch" type="checkbox" checked={['owner', 'admin'].includes(u.role) || u.permissions?.[k] === true} disabled={busy || ['owner', 'admin'].includes(u.role)} onChange={(e) => submit('/team/' + u._id + '/permissions', { canCreateProduct: u.permissions?.canCreateProduct === true, canCreateSupplier: u.permissions?.canCreateSupplier === true, [k]: e.target.checked }, 'PATCH')} /></td>)}</tr>)}</tbody></table></div></section>
+          <>
+            <section className="panel">
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                <div>
+                  <h3>Company-Wide ERP Modules (Basic vs Advanced)</h3>
+                  <p className="muted">Toggle advanced modules ON or OFF for the entire company. Disabling a module hides it and blocks access for all users in your organization.</p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={busy}
+                    onClick={() =>
+                      submit(
+                        '/company/features',
+                        { setupOperations: false, jobWork: false, toolroom: false, planningChain: false, productMasterTemplates: false, financeAdvanced: false, hrAdvanced: false },
+                        'PATCH',
+                      )
+                    }
+                  >
+                    Standard ISO Manufacturer (Basic)
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() =>
+                      submit(
+                        '/company/features',
+                        { setupOperations: true, jobWork: true, toolroom: true, planningChain: true, productMasterTemplates: true, financeAdvanced: true, hrAdvanced: true },
+                        'PATCH',
+                      )
+                    }
+                  >
+                    Full Enterprise ERP (All On)
+                  </button>
+                </div>
+              </div>
+              <div className="tablewrap">
+                <table>
+                  <thead><tr><th>Advanced Module</th><th>Description</th><th>Company Status</th></tr></thead>
+                  <tbody>
+                    {FEATURE_META.map((f) => {
+                      const enabled = featureFlags[f.key] !== false;
+                      const nextPayload = FEATURE_META.reduce((acc, item) => {
+                        acc[item.key] = item.key === f.key ? !enabled : featureFlags[item.key] !== false;
+                        return acc;
+                      }, {});
+                      return (
+                        <tr key={f.key}>
+                          <td><strong>{f.label}</strong></td>
+                          <td className="muted">{f.desc}</td>
+                          <td>
+                            <input
+                              className="permission-switch"
+                              type="checkbox"
+                              aria-label={f.label}
+                              checked={enabled}
+                              disabled={busy}
+                              onChange={() => submit('/company/features', nextPayload, 'PATCH')}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="panel"><h3>Employee creation permissions</h3><div className="tablewrap"><table><thead><tr><th>Employee</th><th>Role</th><th>Create product / item</th><th>Create supplier</th></tr></thead><tbody>{(data.team?.items || []).map((u) => <tr key={u._id}><td>{u.name}</td><td>{ROLE_LABELS[u.role] || u.role}</td>{['canCreateProduct', 'canCreateSupplier'].map((k) => <td key={k}><input className="permission-switch" type="checkbox" checked={['owner', 'admin'].includes(u.role) || u.permissions?.[k] === true} disabled={busy || ['owner', 'admin'].includes(u.role)} onChange={(e) => submit('/team/' + u._id + '/permissions', { canCreateProduct: u.permissions?.canCreateProduct === true, canCreateSupplier: u.permissions?.canCreateSupplier === true, [k]: e.target.checked }, 'PATCH')} /></td>)}</tr>)}</tbody></table></div></section>
+          </>
         )}
 
         {page === 'Team' && (
           <section className="panel">
             <h3>Team permissions</h3>
+            <p className="muted">Assign department roles or restrict labourers/operators to the Worker Self-Service Portal.</p>
             <div className="tablewrap">
               <table>
                 <thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Requested role</th><th>Action</th></tr></thead>
@@ -723,13 +754,13 @@ function App() {
                     <tr key={u._id}>
                       <td>{u.name}</td>
                       <td>{u.email}</td>
-                      <td>{u.role}</td>
-                      <td>{u.requestedRole || '—'}</td>
+                      <td>{ROLE_LABELS[u.role] || u.role}</td>
+                      <td>{ROLE_LABELS[u.requestedRole] || u.requestedRole || '—'}</td>
                       <td>
                         {['owner', 'admin'].includes(user.role) && u.role !== 'owner' ? (
                           <SearchSelect request={request} defaultValue={u.role} onChange={async (e) => { await submit('/team/' + u._id + '/role', { role: e.target.value }, 'PATCH'); await load(); }}>
-                            {['viewer', 'admin', 'finance_manager', 'accountant', 'hr_manager', 'hr_executive', 'quality_manager', 'qc_inspector', 'production_user', 'store_user'].map((r) => (
-                              <option key={r} value={r}>{r}</option>
+                            {['viewer', 'worker', 'admin', 'hr_manager', 'hr_executive', 'finance_manager', 'accountant', 'production_manager', 'production_supervisor', 'production_user', 'quality_manager', 'qc_inspector', 'store_manager', 'store_supervisor', 'store_user'].map((r) => (
+                              <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                             ))}
                           </SearchSelect>
                         ) : '—'}

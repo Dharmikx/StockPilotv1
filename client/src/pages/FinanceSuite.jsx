@@ -40,7 +40,7 @@ const FIN_TABS = [
   { id: 'costing', label: 'Cost Centres & Budgets', icon: Building2 },
 ];
 
-export default function FinanceSuite({ activeTab = 'gateway', onTabChange, request, products = [] }) {
+export default function FinanceSuite({ activeTab = 'gateway', onTabChange, request, products = [], featureFlags = {} }) {
   const [tab, setTab] = useState(activeTab);
   const [boot, setBoot] = useState(null);
   const [gstData, setGstData] = useState(null);
@@ -110,20 +110,26 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     setBusy(true);
     setErr('');
     try {
-      const [b, gst, tds, brs, cc, bv] = await Promise.all([
+      const finAdv = featureFlags?.financeAdvanced !== false;
+      const calls = [
         request('/finance/bootstrap'),
         request('/finance/reports/gst'),
         request('/finance/reports/tds'),
-        request('/finance/brs'),
-        request('/finance/reports/cost-centres'),
-        request('/finance/reports/budget-variance'),
-      ]);
+      ];
+      if (finAdv) {
+        calls.push(
+          request('/finance/brs'),
+          request('/finance/reports/cost-centres'),
+          request('/finance/reports/budget-variance'),
+        );
+      }
+      const [b, gst, tds, brs, cc, bv] = await Promise.all(calls);
       setBoot(b);
       setGstData(gst);
       setTdsData(tds);
-      setBrsData(brs);
-      setCostData(cc.items || []);
-      setBudgetData(bv.items || []);
+      setBrsData(brs || null);
+      setCostData(cc?.items || []);
+      setBudgetData(bv?.items || []);
       if (!newLedger.groupId && b.groups?.length) {
         setNewLedger((prev) => ({ ...prev, groupId: b.groups[0]._id }));
       }
@@ -226,7 +232,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
       </section>
 
       <div className="suite-tabs" role="tablist">
-        {FIN_TABS.map((t) => {
+        {FIN_TABS.filter((t) => featureFlags?.financeAdvanced !== false || !['banking', 'costing'].includes(t.id)).map((t) => {
           const Icon = t.icon;
           return (
             <button key={t.id} type="button" className={tab === t.id ? 'active' : ''} onClick={() => switchTab(t.id)}>
@@ -297,8 +303,12 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                   ['Profit & Loss A/c', () => { setStmtMode('pl'); switchTab('statements'); }],
                   ['Balance Sheet', () => { setStmtMode('bs'); switchTab('statements'); }],
                   ['GSTR-3B & TDS', () => switchTab('compliance')],
-                  ['Bank Reconciliation', () => switchTab('banking')],
-                  ['Cost Centres & Budgets', () => switchTab('costing')],
+                  ...(featureFlags?.financeAdvanced !== false
+                    ? [
+                        ['Bank Reconciliation', () => switchTab('banking')],
+                        ['Cost Centres & Budgets', () => switchTab('costing')],
+                      ]
+                    : []),
                 ].map(([label, fn]) => (
                   <button key={label} type="button" className="shortcut-btn" onClick={fn}>
                     {label}

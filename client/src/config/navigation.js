@@ -14,9 +14,7 @@ import {
   Wallet,
   Award,
   Briefcase,
-  ShieldCheck,
   Megaphone,
-  LifeBuoy,
   Boxes,
   Package,
   Warehouse,
@@ -50,7 +48,16 @@ export const DOMAIN_GROUPS = [
   { id: 'Administration', label: 'Admin & Access' },
 ];
 
-// Each entry can target a top-level page OR deep-link into a Finance / HR sub-tab.
+export const FEATURE_META = [
+  { key: 'setupOperations', label: 'Setup-wise Operations & WIP Transfers', desc: 'Multi-setup routing execution, setup rework, and partial transfers between machines.' },
+  { key: 'jobWork', label: 'Customer Job-Work & Custody Ledger', desc: 'Job-work orders, customer-owned material inward/outward challans, and scrap tracking.' },
+  { key: 'toolroom', label: 'Toolroom & Regrinding Control', desc: 'Inserts/endmills stock, machine issue/return, and vendor regrind tracking.' },
+  { key: 'planningChain', label: 'Requisitions, Indents, Issues & MRP', desc: 'Material requisitions, purchase indents, issue slips, BOMs, work orders, and procurement planning.' },
+  { key: 'productMasterTemplates', label: 'Product Master (Routings & QC Specs)', desc: 'Versioned process routings and reusable stage-wise QC tolerance templates.' },
+  { key: 'financeAdvanced', label: 'Advanced Tally (BRS, Cost Centres & Budgets)', desc: 'Bank reconciliation, bills ageing, cost centres, budget variance, and multi-currency.' },
+  { key: 'hrAdvanced', label: 'Advanced HR & Plant Admin', desc: 'Performance appraisals, training certifications, company assets, and visitor gate passes.' },
+];
+
 export const MODULES = [
   {
     id: 'Dashboard',
@@ -58,7 +65,7 @@ export const MODULES = [
     label: 'Operations Hub',
     group: 'Overview',
     icon: LayoutDashboard,
-    desc: 'KPI overview, quick launch, low stock & setup summary',
+    desc: 'KPI overview, quick launch, low stock & department hub',
     keywords: 'home overview dashboard summary charts kpi',
   },
 
@@ -127,6 +134,7 @@ export const MODULES = [
     id: 'Finance:banking',
     page: 'Finance & Tally',
     subTab: 'banking',
+    featureFlag: 'financeAdvanced',
     label: 'Banking, BRS & Ageing',
     group: 'Finance & Tally',
     icon: Coins,
@@ -137,6 +145,7 @@ export const MODULES = [
     id: 'Finance:costing',
     page: 'Finance & Tally',
     subTab: 'costing',
+    featureFlag: 'financeAdvanced',
     label: 'Cost Centres & Budgets',
     group: 'Finance & Tally',
     icon: Building2,
@@ -209,6 +218,7 @@ export const MODULES = [
     id: 'HR:performance',
     page: 'HR & Admin',
     subTab: 'performance',
+    featureFlag: 'hrAdvanced',
     label: 'Performance & Training',
     group: 'HR & Admin',
     icon: Award,
@@ -219,6 +229,7 @@ export const MODULES = [
     id: 'HR:admin',
     page: 'HR & Admin',
     subTab: 'admin',
+    featureFlag: 'hrAdvanced',
     label: 'Assets & Gate Pass',
     group: 'HR & Admin',
     icon: Briefcase,
@@ -233,28 +244,28 @@ export const MODULES = [
     group: 'HR & Admin',
     icon: Megaphone,
     desc: 'Company announcements, policy circulars & employee support tickets',
-    keywords: 'announcement notice policy circular helpdesk ticket support',
+    keywords: 'announcement notice policy circular helpdesk ticket support complaint',
   },
 
   // --- SALES & ORDERS ---
   { id: 'Customers', page: 'Customers', label: 'Customers', group: 'Sales & Orders', icon: Users, desc: 'Customer master & codes', keywords: 'customer client buyer' },
   { id: 'Sales Orders', page: 'Sales Orders', label: 'Sales Orders', group: 'Sales & Orders', icon: ClipboardList, desc: 'In-house customer sales orders & fulfillment', keywords: 'sales order so fulfillment' },
-  { id: 'Job Work Orders', page: 'Job Work Orders', label: 'Job Work Orders', group: 'Sales & Orders', icon: Factory, desc: 'Customer-owned material job orders', keywords: 'job work subcontract customer material' },
+  { id: 'Job Work Orders', page: 'Job Work Orders', featureFlag: 'jobWork', label: 'Job Work Orders', group: 'Sales & Orders', icon: Factory, desc: 'Customer-owned material job orders', keywords: 'job work subcontract customer material' },
   { id: 'Dispatches', page: 'Dispatches', label: 'Dispatches', group: 'Sales & Orders', icon: Truck, desc: 'QC-gated outward customer dispatches', keywords: 'dispatch shipment delivery' },
-  { id: 'Material Outwards', page: 'Material Outwards', label: 'Material Outwards', group: 'Sales & Orders', icon: Truck, desc: 'Return processed job-work material', keywords: 'outward challan job work return' },
+  { id: 'Material Outwards', page: 'Material Outwards', featureFlag: 'jobWork', label: 'Material Outwards', group: 'Sales & Orders', icon: Truck, desc: 'Return processed job-work material', keywords: 'outward challan job work return' },
 
   // --- PRODUCTION & SHOPFLOOR ---
-  { id: 'Work Orders', page: 'Work Orders', label: 'Work Orders', group: 'Production & Shopfloor', icon: ClipboardList, desc: 'Manufacturing work orders linked to BOM & routing', keywords: 'work order mwo production plan' },
+  { id: 'Work Orders', page: 'Work Orders', featureFlag: 'planningChain', label: 'Work Orders', group: 'Production & Shopfloor', icon: ClipboardList, desc: 'Manufacturing work orders linked to BOM & routing', keywords: 'work order mwo production plan' },
   { id: 'Production Batches', page: 'Production Batches', label: 'Production Batches', group: 'Production & Shopfloor', icon: Boxes, desc: 'Batch planning, drawings, lots & traceability', keywords: 'batch lot traceability' },
-  { id: 'Setup Operations', page: 'Setup Operations', label: 'Setup Operations', group: 'Production & Shopfloor', icon: GitBranch, desc: 'Setup-wise WIP, rework & partial transfers', keywords: 'setup transfer wip rework operation' },
+  { id: 'Setup Operations', page: 'Setup Operations', featureFlag: 'setupOperations', label: 'Setup Operations', group: 'Production & Shopfloor', icon: GitBranch, desc: 'Setup-wise WIP, rework & partial transfers', keywords: 'setup transfer wip rework operation' },
   { id: 'Production Records', page: 'Production Records', label: 'Production Records', group: 'Production & Shopfloor', icon: History, desc: 'Shift-wise OK, reject & rework logs', keywords: 'daily production log shift output' },
   { id: 'Machines', page: 'Machines', label: 'Machines', group: 'Production & Shopfloor', icon: Cpu, desc: 'CNC, VMC & shopfloor machine master', keywords: 'machine cnc vmc equipment' },
   { id: 'Operators', page: 'Operators', label: 'Operators', group: 'Production & Shopfloor', icon: UserCheck, desc: 'Shopfloor machine operator master', keywords: 'operator machinist worker' },
 
   // --- QUALITY & ENGINEERING ---
   { id: 'Products', page: 'Products', label: 'Products / SKUs', group: 'Quality & Engineering', icon: Package, desc: 'Finished goods, raw materials & SKU master', keywords: 'product item sku raw material' },
-  { id: 'Product Master', page: 'Product Master', label: 'Routings & QC Specs', group: 'Quality & Engineering', icon: Layers, desc: 'Process routings & stage QC tolerance templates', keywords: 'routing process qc specification tolerance' },
-  { id: 'Manufacturing BOM', page: 'Manufacturing BOM', label: 'Manufacturing BOM', group: 'Quality & Engineering', icon: FileText, desc: 'Versioned bill of materials & operations', keywords: 'bom bill of materials recipe' },
+  { id: 'Product Master', page: 'Product Master', featureFlag: 'productMasterTemplates', label: 'Routings & QC Specs', group: 'Quality & Engineering', icon: Layers, desc: 'Process routings & stage QC tolerance templates', keywords: 'routing process qc specification tolerance' },
+  { id: 'Manufacturing BOM', page: 'Manufacturing BOM', featureFlag: 'planningChain', label: 'Manufacturing BOM', group: 'Quality & Engineering', icon: FileText, desc: 'Versioned bill of materials & operations', keywords: 'bom bill of materials recipe' },
   { id: 'Drawings', page: 'Drawings', label: 'Drawings & Revisions', group: 'Quality & Engineering', icon: ScanLine, desc: 'Engineering drawings & revision history', keywords: 'drawing cad revision' },
   { id: 'Material Lots', page: 'Material Lots', label: 'Material Lots (IQC)', group: 'Quality & Engineering', icon: Boxes, desc: 'Incoming material lot QC pass/fail', keywords: 'material lot incoming qc' },
   { id: 'Inspections', page: 'Inspections', label: 'Inspections (Serial QC)', group: 'Quality & Engineering', icon: CheckCircle2, desc: 'Multi-serial inspection reports & QC approval', keywords: 'inspection serial qc report' },
@@ -267,39 +278,55 @@ export const MODULES = [
   { id: 'Receiving', page: 'Receiving', label: 'Goods Receiving (GRN)', group: 'Inventory & Store', icon: Truck, desc: 'Receive PO items into warehouse stock', keywords: 'receiving grn goods receipt' },
   { id: 'Transfers', page: 'Transfers', label: 'Stock Transfers', group: 'Inventory & Store', icon: ArrowLeftRight, desc: 'Inter-warehouse transactional stock transfers', keywords: 'transfer warehouse move' },
   { id: 'Movements', page: 'Movements', label: 'Stock Ledger', group: 'Inventory & Store', icon: History, desc: 'Immutable inventory audit ledger', keywords: 'movements ledger audit stock history' },
-  { id: 'Material Requisitions', page: 'Material Requisitions', label: 'Material Requisitions', group: 'Inventory & Store', icon: ClipboardList, desc: 'Department material requests', keywords: 'requisition mrf request' },
-  { id: 'Material Indents', page: 'Material Indents', label: 'Material Indents', group: 'Inventory & Store', icon: ClipboardList, desc: 'Procurement indents & PO conversion', keywords: 'indent procurement approval' },
-  { id: 'Material Issues', page: 'Material Issues', label: 'Material Issues', group: 'Inventory & Store', icon: Boxes, desc: 'Issue stocked materials to employees/machines', keywords: 'issue slip store issue' },
-  { id: 'Procurement Planning', page: 'Procurement Planning', label: 'Procurement Planning', group: 'Inventory & Store', icon: ClipboardList, desc: 'Order-driven BOM shortage overview', keywords: 'mrp shortage procurement planning' },
-  { id: 'Material Inwards', page: 'Material Inwards', label: 'Job Work Inwards', group: 'Inventory & Store', icon: Truck, desc: 'Customer-owned material inward custody', keywords: 'inward challan job work' },
-  { id: 'Job Work Scrap', page: 'Job Work Scrap', label: 'Job Work Scrap', group: 'Inventory & Store', icon: Recycle, desc: 'Chips, offcuts & scrap ownership ledger', keywords: 'scrap chips offcuts' },
+  { id: 'Material Requisitions', page: 'Material Requisitions', featureFlag: 'planningChain', label: 'Material Requisitions', group: 'Inventory & Store', icon: ClipboardList, desc: 'Department material requests', keywords: 'requisition mrf request' },
+  { id: 'Material Indents', page: 'Material Indents', featureFlag: 'planningChain', label: 'Material Indents', group: 'Inventory & Store', icon: ClipboardList, desc: 'Procurement indents & PO conversion', keywords: 'indent procurement approval' },
+  { id: 'Material Issues', page: 'Material Issues', featureFlag: 'planningChain', label: 'Material Issues', group: 'Inventory & Store', icon: Boxes, desc: 'Issue stocked materials to employees/machines', keywords: 'issue slip store issue' },
+  { id: 'Procurement Planning', page: 'Procurement Planning', featureFlag: 'planningChain', label: 'Procurement Planning', group: 'Inventory & Store', icon: ClipboardList, desc: 'Order-driven BOM shortage overview', keywords: 'mrp shortage procurement planning' },
+  { id: 'Material Inwards', page: 'Material Inwards', featureFlag: 'jobWork', label: 'Job Work Inwards', group: 'Inventory & Store', icon: Truck, desc: 'Customer-owned material inward custody', keywords: 'inward challan job work' },
+  { id: 'Job Work Scrap', page: 'Job Work Scrap', featureFlag: 'jobWork', label: 'Job Work Scrap', group: 'Inventory & Store', icon: Recycle, desc: 'Chips, offcuts & scrap ownership ledger', keywords: 'scrap chips offcuts' },
 
   // --- TOOLROOM ---
-  { id: 'Toolroom', page: 'Toolroom', label: 'Tools & Regrinding', group: 'Toolroom', icon: Wrench, desc: 'Inserts, endmills, machine issues & regrind tracking', keywords: 'toolroom tools inserts endmill regrind' },
+  { id: 'Toolroom', page: 'Toolroom', featureFlag: 'toolroom', label: 'Tools & Regrinding', group: 'Toolroom', icon: Wrench, desc: 'Inserts, endmills, machine issues & regrind tracking', keywords: 'toolroom tools inserts endmill regrind' },
 
   // --- ADMINISTRATION ---
   { id: 'Company', page: 'Company', label: 'Company & Joining Code', group: 'Administration', icon: Building2, desc: 'Organization identity & employee joining code', keywords: 'company code profile organization' },
   { id: 'Team', page: 'Team', label: 'Team & Roles', group: 'Administration', icon: UserCog, desc: 'Approve roles & manage factory users', keywords: 'team users roles approve' },
-  { id: 'Settings', page: 'Settings', label: 'Access Permissions', group: 'Administration', icon: Settings, desc: 'Granular creation permissions for staff', keywords: 'settings permissions security' },
+  { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
+const prodPages = ['Dashboard', 'HR & Admin', 'Products', 'Machines', 'Operators', 'Drawings', 'Product Master', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
+const storePages = ['Dashboard', 'HR & Admin', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'];
+
+// Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
 export const ROLE_ALLOWED_PAGES = {
-  production_user: ['Dashboard', 'HR & Admin', 'Products', 'Machines', 'Operators', 'Drawings', 'Product Master', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'],
-  quality_manager: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Product Master', 'Material Lots', 'Production Batches', 'Production Records', 'Inspections', 'Setup Operations', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'],
-  qc_inspector: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Material Lots', 'Production Batches', 'Inspections', 'Setup Operations', 'Material Requisitions'],
-  store_user: ['Dashboard', 'HR & Admin', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'],
-  finance_manager: ['Dashboard', 'Finance & Tally', 'HR & Admin', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers', 'Company'],
+  production_manager: prodPages,
+  production_supervisor: prodPages,
+  production_user: prodPages,
+  quality_manager: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Product Master', 'Material Lots', 'Production Batches', 'Production Records', 'Inspections', 'Material Requisitions'],
+  qc_inspector: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Material Lots', 'Production Batches', 'Inspections', 'Material Requisitions'],
+  store_manager: storePages,
+  store_supervisor: storePages,
+  store_user: storePages,
+  finance_manager: ['Dashboard', 'Finance & Tally', 'HR & Admin', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
   accountant: ['Dashboard', 'Finance & Tally', 'HR & Admin', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  hr_manager: ['Dashboard', 'HR & Admin', 'Operators', 'Company', 'Team'],
-  hr_executive: ['Dashboard', 'HR & Admin', 'Operators', 'Company'],
+  hr_manager: ['Dashboard', 'HR & Admin'],
+  hr_executive: ['Dashboard', 'HR & Admin'],
+  worker: [],
   viewer: ['Dashboard'],
 };
 
 export const HR_ADMIN_ROLES = ['owner', 'admin', 'hr_manager', 'hr_executive'];
 export const FINANCE_ROLES = ['owner', 'admin', 'finance_manager', 'accountant'];
 
-export function isModuleVisible(mod, user) {
+export function isModuleVisible(mod, user, featureFlags = {}) {
   if (!user) return false;
+  if (user.role === 'worker') return false;
+
+  // Company-wide advanced module toggles apply to EVERYONE (including owner/admin)
+  if (mod.featureFlag && featureFlags?.[mod.featureFlag] === false) {
+    return false;
+  }
+
   if (['owner', 'admin'].includes(user.role)) return true;
 
   const allowed = ROLE_ALLOWED_PAGES[user.role];
@@ -311,9 +338,28 @@ export function isModuleVisible(mod, user) {
 
   if (!hasPage) return false;
 
-  // Non-HR employees see self-service HR modules only
+  // Non-HR department employees only see self-service HR modules
   if (mod.page === 'HR & Admin' && !HR_ADMIN_ROLES.includes(user.role)) {
-    return ['HR:overview', 'HR:attendance', 'HR:leaves', 'HR:payroll', 'HR:expenses', 'HR:notices'].includes(mod.id);
+    return ['HR:attendance', 'HR:leaves', 'HR:payroll', 'HR:expenses', 'HR:notices'].includes(mod.id);
   }
   return true;
 }
+
+export const ROLE_LABELS = {
+  owner: 'Owner',
+  admin: 'Admin',
+  hr_manager: 'HR Manager',
+  hr_executive: 'HR Executive',
+  finance_manager: 'Finance Manager',
+  accountant: 'Accountant',
+  production_manager: 'Production Manager',
+  production_supervisor: 'Production Supervisor',
+  production_user: 'Production User (Supervisor)',
+  quality_manager: 'Quality Manager',
+  qc_inspector: 'QC Inspector',
+  store_manager: 'Store Manager',
+  store_supervisor: 'Store Supervisor',
+  store_user: 'Store User',
+  worker: 'Worker / Labourer / Machine Operator',
+  viewer: 'Viewer (Pending Approval)',
+};
