@@ -10,6 +10,8 @@ import {owned,moveStock,transaction,validId} from '../lib/operations.js';
 import {orderTotal} from '../lib/stock.js';
 import {splitQuantities,dispatchable} from '../lib/quality.js';
 import {issueEmailToken,consumeEmailToken} from '../lib/mail.js';
+import financeRouter from './finance.js';
+import hrRouter from './hr.js';
 const router=Router();
 const safeDispatchable=b=>{try{return dispatchable(b.actualQuantityProduced,b.rejectedQuantity,b.reworkQuantity)}catch(e){console.error('Invalid legacy batch quantities',String(b._id),e.message);return 0}};
 const parse=(schema,body)=>{const result=schema.safeParse(body);if(!result.success)bad(result.error.issues.map(x=>x.path.join('.')+': '+x.message).join('; '));return result.data};
@@ -36,7 +38,7 @@ router.post('/auth/register',asyncRoute(async(req,res)=>{
  res.status(201).json({message:'Company registered. Verify the owner email to activate the company and receive its joining code.'});
 }));
 router.post('/auth/register-employee',asyncRoute(async(req,res)=>{
- const d=parse(z.object({companyCode:z.string().trim().toUpperCase().regex(/^[A-Z]{6}$/),name:text,username:z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,30}$/),email:z.string().email(),password:z.string().min(10).max(128),requestedRole:z.enum(['quality_manager','qc_inspector','production_user','store_user','viewer']).default('viewer')}),req.body);
+ const d=parse(z.object({companyCode:z.string().trim().toUpperCase().regex(/^[A-Z]{6}$/),name:text,username:z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,30}$/),email:z.string().email(),password:z.string().min(10).max(128),requestedRole:z.enum(['quality_manager','qc_inspector','production_user','store_user','finance_manager','accountant','hr_manager','hr_executive','viewer']).default('viewer')}),req.body);
  const company=await Organization.findOne({companyCode:d.companyCode,verified:true,status:'active'});
  if(!company)bad('Invalid or inactive company code',400);
  const user=await User.create({organizationId:company.id,name:d.name,username:d.username,email:normalize(d.email),passwordHash:await bcrypt.hash(d.password,12),requestedRole:d.requestedRole,role:'viewer'});
@@ -156,7 +158,7 @@ router.patch('/notifications/:id/read',asyncRoute(async(req,res)=>{const doc=awa
 router.get('/company',asyncRoute(async(req,res)=>{const company=await Organization.findById(req.user.organizationId).lean();if(!['owner','admin'].includes(req.user.role)&&company)delete company.companyCode;res.json({company})}));
 router.get('/team',permit('owner','admin'),asyncRoute(async(req,res)=>{const users=await User.find({organizationId:req.user.organizationId}).select('-passwordHash').lean();res.json({items:users})}));
 router.patch('/team/:id/role',permit('owner','admin'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({role:z.enum(['admin','quality_manager','qc_inspector','production_user','store_user','viewer'])}),req.body);
+ const d=parse(z.object({role:z.enum(['admin','quality_manager','qc_inspector','production_user','store_user','finance_manager','accountant','hr_manager','hr_executive','viewer'])}),req.body);
  const user=await User.findOne({_id:req.params.id,organizationId:req.user.organizationId,role:{$ne:'owner'}});if(!user)bad('Employee not found or protected',404);
  if(req.user.role==='admin'&&(d.role==='admin'||user.role==='admin'))bad('Only owner can promote admins',403);
  user.role=d.role;user.sessionVersion=(user.sessionVersion||0)+1;await user.save();res.json({user:publicUser(user)});
@@ -561,5 +563,8 @@ router.post('/toolregrinds/:id/resolve',permit('owner','admin','store_user'),asy
   return r;
  });res.json(doc);
 }));
+
+router.use('/finance', financeRouter);
+router.use('/hr', hrRouter);
 
 export default router;

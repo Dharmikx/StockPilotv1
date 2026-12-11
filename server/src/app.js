@@ -91,7 +91,7 @@ app.use(
   }),
 );
 
-app.use(express.json({ limit: "128kb" }));
+app.use(express.json({ limit: "512kb" }));
 
 // Protect state-changing requests from unapproved browser origins.
 app.use((req, res, next) => {

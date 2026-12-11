@@ -1,286 +1,764 @@
-import React,{useEffect,useState} from 'react';
-import{createRoot}from'react-dom/client';
-import{Boxes,LayoutDashboard,Package,Warehouse,Truck,ClipboardList,ArrowLeftRight,History,LogOut,Plus,AlertTriangle,Menu,RefreshCw,Bell,CheckCircle2}from'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Boxes,
+  LogOut,
+  Plus,
+  AlertTriangle,
+  Menu,
+  RefreshCw,
+  Bell,
+  Search,
+  Star,
+  ChevronDown,
+  ChevronRight,
+  X,
+} from 'lucide-react';
 import './style.css';
+import { DOMAIN_GROUPS, MODULES, isModuleVisible } from './config/navigation.js';
+import SearchSelect from './components/SearchSelect.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
+import FinanceSuite from './pages/FinanceSuite.jsx';
+import HRAdminSuite from './pages/HRAdminSuite.jsx';
+import {
+  ReceivingForm,
+  ManufacturingPage,
+  JobWorkPage,
+  SerialInspectionPage,
+  ProductMasterPage,
+  SetupOperationsPage,
+  ToolroomPage,
+  PlanningPage,
+  itemCategories,
+} from './pages/ExistingModules.jsx';
+
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const API = `${base}/api`;
-async function request(path,method='GET',body){
- const response=await fetch(API+path,{method,credentials:'include',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
- const raw=await response.text();
- let data;try{data=JSON.parse(raw)}catch{throw Error(`API returned non-JSON (${response.status}). Check backend URL, MongoDB and Vite proxy. Response: ${raw.slice(0,120)}`)}
- if(!response.ok)throw Error(typeof data.error==='string'?data.error:(data.error?.message||data.message||`Request failed (${response.status})`));
- return data;
-}
-const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n||0);
-const date=s=>s?new Date(s).toLocaleString():'—';
-const itemCategories={unclassified:'Unclassified / legacy',customer_owned:'Customer-supplied material / component',manufactured:'In-house manufactured product',raw_material:'Raw material',stationery:'Office stationery',machine_spare:'Machine spare / equipment part',consumable:'Consumable',miscellaneous:'Miscellaneous'};
-const lookupPaths={productId:'products',materialProductId:'products',supplierId:'suppliers',customerId:'customers',warehouseId:'warehouses',fromWarehouseId:'warehouses',toWarehouseId:'warehouses',machineId:'machines',operatorId:'operators',jobWorkOrderId:'jobworkorders',requisitionId:'materialrequisitions?open=1'};
-function SearchSelect({children,lookup,...props}){
- const options=React.Children.toArray(children).flatMap(x=>x.type===React.Fragment?React.Children.toArray(x.props.children):[x]);
- const label=x=>React.Children.toArray(x.props.children).join('');
- const val=x=>String(x.props.value??label(x));
- const path=lookup===false?null:(lookup||lookupPaths[props.name]);
- const [chosen,setChosen]=useState(String(props.defaultValue??(options[0]?val(options[0]):''))),[cached,setCached]=useState(null),[query,setQuery]=useState(''),[open,setOpen]=useState(false),[remote,setRemote]=useState([]),[failed,setFailed]=useState(false),[highlight,setHighlight]=useState(0);
- const input=React.useRef(null),root=React.useRef(null);const uid=React.useId();
- const active=String(props.value??chosen);
- const extra=remote.filter(x=>!options.some(o=>val(o)===String(x._id))).map(x=><option key={x._id} value={x._id}>{[x.name||x.number||x.orderNumber||x.code,x.sku||x.employeeCode].filter(Boolean).join(' · ')}{x.quantity!=null&&path?.startsWith('materialrequisitions')?' · '+(x.quantity-(x.issuedQuantity||0))+' remaining':''}</option>);
- const all=[...options,...extra];const selected=all.find(x=>val(x)===active)||(cached&&val(cached)===active?cached:null);
- const shown=[...options.filter(x=>!val(x)||label(x).toLowerCase().includes(query.toLowerCase())),...extra];
- useEffect(()=>{const form=input.current?.form;if(!form)return;const reset=()=>{setChosen(String(props.defaultValue??(options[0]?val(options[0]):'')));setCached(null);setQuery('');setOpen(false)};form.addEventListener('reset',reset);return()=>form.removeEventListener('reset',reset)},[]);
- useEffect(()=>{setRemote([]);setFailed(false);setHighlight(0);if(!path||!open||props.disabled)return;let live=true;const timer=setTimeout(()=>{request('/'+path+(path.includes('?')?'&':'?')+'q='+encodeURIComponent(query.trim())).then(r=>{if(live)setRemote(r.items||[])}).catch(()=>{if(live)setFailed(true)})},300);return()=>{live=false;clearTimeout(timer)}},[path,query,open,props.disabled]);
- const searchable=!!path||options.length>6||options.some(x=>/^[a-f0-9]{24}$/i.test(val(x)));
- if(!searchable)return <select {...props}>{children}</select>;
- function choose(x){input.current?.setCustomValidity('');const value=val(x);setChosen(value);setCached(x);setOpen(false);setQuery('');props.onChange?.({target:{value,name:props.name},currentTarget:{value,name:props.name}});}
- return <div ref={root} className="sp-combo" onBlur={e=>{if(!root.current?.contains(e.relatedTarget)){setOpen(false);setQuery('')}}}>
- <input type="hidden" name={props.name} value={active} disabled={props.disabled}/>
- <input ref={input} role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={uid} aria-activedescendant={open&&shown[highlight]?uid+'-'+highlight:undefined} aria-label={props['aria-label']||'Search and select'} autoComplete="off" disabled={props.disabled} required={props.required&&!active} onInvalid={e=>{if(!active)e.target.setCustomValidity("Select an option from the list")}} value={open?query:(selected&&active?label(selected):'')} placeholder={selected&&active?label(selected):'Type to search or select…'} onFocus={()=>{setOpen(true);setQuery('')}} onChange={e=>{e.target.setCustomValidity(props.required&&!active?"Select an option from the list":"");setQuery(e.target.value);setOpen(true)}} onKeyDown={e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setOpen(true);setHighlight(i=>Math.max(0,Math.min(shown.length-1,i+(e.key==='ArrowDown'?1:-1))))}else if(e.key==='Enter'&&open){e.preventDefault();if(shown[highlight])choose(shown[highlight])}else if(e.key==='Escape'){setOpen(false);setQuery('')}}}/>
- <button type="button" className="sp-combo-arrow" aria-label="Toggle options" disabled={props.disabled} onMouseDown={e=>e.preventDefault()} onClick={()=>{if(open)setOpen(false);else{input.current?.focus();setOpen(true)}}}>⌄</button>
- {open&&<div id={uid} role="listbox" className="sp-combo-list">{shown.map((x,i)=><button type="button" role="option" aria-selected={val(x)===active} id={uid+'-'+i} key={val(x)+'-'+i} className={i===highlight?'highlight':''} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(x)}>{label(x)}</button>)}{!shown.length&&<small>No matching options</small>}{failed&&<small>Search unavailable. Try again.</small>}</div>}</div>;
-}
-function App(){
- const[user,setUser]=useState(null),[loading,setLoading]=useState(true),[page,setPage]=useState('Dashboard'),[data,setData]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobile,setMobile]=useState(false);
- const [mode,setMode]=useState(window.location.pathname==='/verify-email'?'verify':window.location.pathname==='/reset-password'?'reset':'login');
- const [department,setDepartment]=useState('All');const [notice,setNotice]=useState(''); const [inbox,setInbox]=useState([]),[inboxOpen,setInboxOpen]=useState(false),[popup,setPopup]=useState(null);
- const refreshInbox=async(showPopup=false)=>{if(!user&&!showPopup)return;try{const result=await request('/notifications');setInbox(result.items||[]);if(showPopup){const unseen=(result.items||[]).filter(x=>!x.readAt);if(unseen.length)setPopup(unseen[0]);}}catch(e){console.warn('Notification refresh:',e.message)}};
- const load=async()=>{try{const endpoints=['dashboard','products','warehouses','suppliers','stock','movements','purchase-orders','operators','company','team','customers','machines','materiallots','drawings','salesorders','jobworkorders','jobworkmovements','productionbatches','productionrecords','inspections','dispatches','processroutings','qctemplates','setupexecutions','setuptransfers','setupreworks','dispatch-readiness','toolitems','toolbalances','toolmovements','toolregrinds','salesorders/fulfillment','jobworkorders/fulfillment','materialrequisitions','materialindents','materialissues','manufacturingboms','manufacturingworkorders','jobworkscrap','employees/options','procurement/requirements'];for(let i=0;i<endpoints.length;i+=5){const results=await Promise.all(endpoints.slice(i,i+5).map(x=>request('/'+x).then(v=>[x,v]).catch(()=>[x,{}])));setData(prev=>({...prev,...Object.fromEntries(results)}))}}catch(e){setError(e.message)}};
- useEffect(()=>{request('/auth/me').then(async r=>{setUser(r.user);await load();const n=await request('/notifications').catch(()=>({items:[]}));setInbox(n.items||[]);setPopup((n.items||[]).find(x=>!x.readAt)||null)}).catch(()=>{}).finally(()=>setLoading(false))},[]);
- async function submit(path,body,method='POST') {setBusy(true);setError('');try{await request(path,method,body);await load();await refreshInbox();return true}catch(e){setError(e.message);return false}finally{setBusy(false)}}
- async function authSubmit(e){e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));setBusy(true);setError('');try{const endpoint=mode==='register'?'register':mode==='employee'?'register-employee':mode==='login'?'login':mode==='forgot'?'forgot-password':mode==='resend'?'resend-verification':mode==='verify'?'verify-email':'reset-password';if(mode==='login')d.identifier=d.identifier?.trim();if(['verify','reset'].includes(mode))d.token=new URLSearchParams(window.location.search).get('token');const r=await request('/auth/'+endpoint,'POST',d);if(r.user){setUser(r.user);await load();const n=await request('/notifications').catch(()=>({items:[]}));setInbox(n.items||[]);setPopup((n.items||[]).find(x=>!x.readAt)||null)}else{setNotice(r.companyCode?`${r.message} Your company code: ${r.companyCode}`:(r.message||'Request completed'));setMode('login');window.history.replaceState({},'', '/')}}catch(e){setError(e.message)}finally{setBusy(false)}}
- if(loading)return <div className="shell"><aside className="sidebar"><div className="logo">StockPilot</div>{Array.from({length:9},(_,i)=><div key={i} className="skeleton" style={{height:28,margin:'16px 20px'}}/>)}</aside><main className="content"><div className="skeleton" style={{height:45,width:'45%',marginBottom:25}}/><div className="metrics">{Array.from({length:4},(_,i)=><div key={i} className="skeleton" style={{height:115}}/>)}</div><div className="skeleton" style={{height:280,marginTop:25}}/></main></div>;
- if(!user)return <main className="auth"><div className="auth-info"><div className="hero-glow"/><div className="hero-grid"/><div className="logo"><Boxes size={34}/> StockPilot <span className="logo-dot">●</span></div><div className="hero-content"><div className="hero-badge">● BUILT FOR MODERN MANUFACTURING</div><h1>Every part.<br/>Every warehouse.<br/><em>Perfectly in sync.</em></h1><p>Control inventory, procurement and stock movement from one powerful command center. Less guesswork. More production.</p><div className="hero-visual"><div className="hero-visual-top"><span>LIVE OPERATIONS</span><span className="pulse-dot">● All systems operational</span></div><div className="hero-bars">{[42,70,55,86,64,94,73,100,82,92].map((v,i)=><div key={i} style={{height:v+'%',animationDelay:(i*.12)+'s'}}/>)}</div><div className="hero-visual-bottom"><span>Inventory intelligence</span><strong>+24.8% efficiency</strong></div></div><div className="auth-stats"><span>Multi-warehouse control</span><span>Real-time stock ledger</span><span>Secure procurement</span></div></div></div><div className="auth-side"><form className="auth-form" onSubmit={authSubmit}><div className="eyebrow">WELCOME TO STOCKPILOT</div><h2>{{login:'Welcome back',register:'Register your company',employee:'Join your company',forgot:'Reset your password',resend:'Verify your account',verify:'Confirm your email',reset:'Set a new password'}[mode]}</h2><p className="muted">{{login:'Your manufacturing operations, all in one place.',register:'Register your factory first. After owner email verification, receive your unique six-letter joining code.',employee:'Enter your verified company code to join an existing factory workspace.',forgot:'We will email you a secure password reset link.',resend:'Request a new verification link.',verify:'Confirm your email address to activate your workspace.',reset:'Choose a strong new password.'}[mode]}</p>{mode==='register'&&<><label>Company name<input name="organization" required placeholder="Acme Industries"/></label><label>Company email<input name="companyEmail" type="email" required placeholder="office@company.com"/></label><label>GST number (optional)<input name="gstNumber" placeholder="24AAAAA0000A1Z5"/></label><label>Company address<input name="address" required minLength={5} placeholder="Factory address, city, state"/></label><label>Phone (optional)<input name="phone"/></label><label>Factory type<SearchSelect name="factoryType"><option value="manufacturer">In-house manufacturer</option><option value="job_worker">Job worker</option></SearchSelect></label><label>Full name<input name="name" required placeholder="Your name"/></label><label>Username<input name="username" required minLength={3} pattern="[a-zA-Z0-9_]{3,30}" placeholder="your_username"/></label></>}{mode==='employee'&&<><label>Six-letter company code<input name="companyCode" required minLength={6} maxLength={6} placeholder="ABCDEF"/></label><label>Full name<input name="name" required/></label><label>Username<input name="username" required minLength={3}/></label><label>Requested department / role<SearchSelect name="requestedRole" required><option value="production_user">Production</option><option value="qc_inspector">QC Inspector</option><option value="quality_manager">Quality Manager</option><option value="store_user">Store / Toolroom</option><option value="viewer">Viewer</option></SearchSelect></label><p className="muted">Your selected role requires owner/admin approval. Until approved, access remains limited.</p></>}{['register','employee','forgot','resend'].includes(mode)&&<label>Work email<input type="email" name="email" required placeholder="you@company.com"/></label>}{mode==='login'&&<label>Email or username<input name="identifier" required placeholder="you@company.com or username"/></label>}{['register','employee','login','reset'].includes(mode)&&<label>Password<input type="password" name="password" required minLength={mode==='login'?1:10} placeholder="At least 10 characters"/></label>}{notice&&<p className="success-message">{notice}</p>}{error&&<p className="error">{error}</p>}<button disabled={busy} className="primary">{busy?'Please wait…':{login:'Sign in',register:'Register company',employee:'Join company',forgot:'Send reset link',resend:'Resend verification',verify:'Verify email',reset:'Update password'}[mode]}</button><div className="auth-links"><button type="button" onClick={()=>{setMode(mode==='login'?'register':'login');setError('');setNotice('')}}>{mode==='login'?'Create a workspace':'Back to sign in'}</button>{mode==='login'&&<button type="button" onClick={()=>{setMode('employee');setError('');setNotice('')}}>Join with company code</button>}{mode==='login'&&<button type="button" onClick={()=>{setMode('forgot');setError('')}}>Forgot password?</button>}{mode==='login'&&<button type="button" onClick={()=>{setMode('resend');setError('')}}>Resend verification</button>}</div></form><p className="auth-footer">SECURE OPERATIONS · VERIFIED EMAIL ACCESS</p></div></main>;
- const nav=[['Dashboard',LayoutDashboard],['Products',Package],['Warehouses',Warehouse],['Suppliers',Truck],['Inventory',Boxes],['Purchase Orders',ClipboardList],['Receiving',Truck],['Transfers',ArrowLeftRight],['Movements',History],['Company',Boxes],['Team',Package],['Settings',Package],['Customers',Truck],['Machines',Warehouse],['Operators',Package],['Material Lots',Boxes],['Drawings',ClipboardList],['Product Master',Package],['Setup Operations',Boxes],['Sales Orders',ClipboardList],['Job Work Orders',ClipboardList],['Material Inwards',Truck],['Material Outwards',Truck],['Production Batches',Boxes],['Production Records',History],['Inspections',ClipboardList],['Dispatches',Truck],['Toolroom',Package],['Material Requisitions',ClipboardList],['Material Indents',ClipboardList],['Material Issues',Boxes],['Manufacturing BOM',Package],['Work Orders',ClipboardList],['Procurement Planning',ClipboardList],['Job Work Scrap',Boxes]];
- const rolePages={
-  production_user:['Dashboard','Products','Machines','Operators','Drawings','Product Master','Setup Operations','Production Batches','Production Records','Material Requisitions','Manufacturing BOM','Work Orders'],
-  quality_manager:['Dashboard','Products','Drawings','Product Master','Material Lots','Production Batches','Production Records','Inspections','Setup Operations','Material Requisitions','Manufacturing BOM','Work Orders'],
-  qc_inspector:['Dashboard','Products','Drawings','Material Lots','Production Batches','Inspections','Setup Operations','Material Requisitions'],
-  store_user:['Dashboard','Products','Warehouses','Suppliers','Inventory','Purchase Orders','Receiving','Transfers','Movements','Material Lots','Sales Orders','Job Work Orders','Material Inwards','Material Outwards','Dispatches','Toolroom','Material Requisitions','Material Indents','Material Issues','Manufacturing BOM','Work Orders','Procurement Planning','Job Work Scrap'],
-  viewer:['Dashboard']
- };
- const visibleNav=nav.filter(([name])=>!rolePages[user.role]||rolePages[user.role].includes(name)||(name==='Suppliers'&&user.permissions?.canCreateSupplier)||(name==='Products'&&user.permissions?.canCreateProduct));
- const departmentOf=n=>['Products','Customers','Drawings','Product Master','Machines','Operators'].includes(n)?'Engineering':['Production Batches','Production Records','Setup Operations','Work Orders'].includes(n)?'Production':['Inspections','Material Lots'].includes(n)?'Quality':['Toolroom','Material Issues'].includes(n)?'Toolroom':['Sales Orders','Job Work Orders','Dispatches','Material Outwards'].includes(n)?'Orders':['Company','Team','Settings'].includes(n)?'Administration':['Manufacturing BOM','Procurement Planning','Material Indents','Material Requisitions','Purchase Orders','Receiving','Suppliers','Inventory','Warehouses','Movements','Transfers','Material Inwards','Job Work Scrap'].includes(n)?'Store':'Overview';
- const ownerAdmin=['owner','admin'].includes(user.role);
- const displayedCards=visibleNav.filter(([n])=>n!=='Dashboard'&&(!ownerAdmin||department==='All'||departmentOf(n)===department));
- const notificationPage=n=>n.kind==='requisition'&&user.role==='store_user'?'Material Issues':n.targetPage;
- const unread=inbox.filter(n=>!n.readAt).length;
- async function markRead(n){try{await request('/notifications/'+n._id+'/read','PATCH');setInbox(old=>old.map(x=>x._id===n._id?{...x,readAt:new Date().toISOString()}:x));setPopup(null)}catch(e){setError(e.message)}}
- const products=data.products?.items||[],warehouses=data.warehouses?.items||[],suppliers=data.suppliers?.items||[],stock=data.stock?.items||[],orders=data['purchase-orders']?.items||[],movements=data.movements?.items||[],dashboard=data.dashboard||{};
- const canCreateBasic=page==='Products'?ownerAdmin||user.permissions?.canCreateProduct:page==='Suppliers'?ownerAdmin||user.permissions?.canCreateSupplier:ownerAdmin||user.role==='store_user';
- const canEdit=['owner','admin','store_user'].includes(user.role);
- const select=(items,label='Select')=><><option value="">{label}</option>{items.map(x=><option key={x._id} value={x._id}>{x.name}{x.sku?' · '+x.sku:''}</option>)}</>;
- const fields={Products:[['name','Product name'],['sku','SKU'],['reorderPoint','Reorder point','number']],Warehouses:[['name','Warehouse name'],['code','Warehouse code'],['location','Location']],Suppliers:[['name','Supplier name'],['email','Email','email'],['phone','Phone']]};
- async function createBasic(e){e.preventDefault();const form=e.currentTarget;const raw=Object.fromEntries(new FormData(form));if(page==='Products')raw.reorderPoint=Number(raw.reorderPoint??10);if(await submit('/'+page.toLowerCase(),raw))form.reset()}
- async function adjust(e){e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));f.delta=Number(f.delta);if(await submit('/stock/adjust',f))e.currentTarget.reset()}
- async function transfer(e){e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));f.quantity=Number(f.quantity);if(await submit('/stock/transfer',f))e.currentTarget.reset()}
- async function newOrder(e){e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));const body={supplierId:f.supplierId,warehouseId:f.warehouseId,lines:[{productId:f.productId,quantity:Number(f.quantity),unitCost:Number(f.unitCost)}]};if(await submit('/purchase-orders',body))e.currentTarget.reset()}
- async function receive(po){const lines=po.lines.filter(x=>x.received<x.quantity).map(x=>({productId:String(x.productId),quantity:x.quantity-x.received}));if(lines.length&&window.confirm('Receive all remaining items into inventory?'))await submit('/purchase-orders/'+po._id+'/receive',{lines})}
- const Form=({children,onSubmit,title})=><form className="panel form" onSubmit={onSubmit}><h3>{title}</h3><div className="form-grid">{children}</div><button disabled={busy} className="primary"><Plus size={16}/>{busy?'Saving…':'Submit'}</button></form>;
- return <div className="shell sp-home-shell">{ownerAdmin&&<aside className="sp-department-sidebar"><div className="logo"><Boxes size={26}/> StockPilot</div><div className="side-label">DEPARTMENTS</div>{['All','Engineering','Production','Quality','Store','Toolroom','Orders','Administration'].map(d=><button key={d} className={department===d?'selected':''} onClick={()=>{setDepartment(d);setPage('Dashboard')}}>{d}</button>)}<button className="sp-logout" onClick={async()=>{try{await request('/auth/logout','POST')}catch{}setUser(null);setData({});setPage('Dashboard')}}><LogOut size={17}/> Logout</button></aside>}<main className="main"><header className="top">{!ownerAdmin&&<strong className="sp-brand"><Boxes size={20}/> StockPilot</strong>}{page!=='Dashboard'&&<button className="sp-back" onClick={()=>setPage('Dashboard')}>← Back</button>}<div><div className="eyebrow">INVENTORY OPERATIONS</div><h1>{page}</h1></div><div className="top-actions">{!ownerAdmin&&<button className="iconbtn" title="Logout" onClick={async()=>{try{await request('/auth/logout','POST');setUser(null);setData({});setPage('Dashboard')}catch(e){setError(e.message)}}}><LogOut size={18}/></button>}<span className="tag">{user.role}</span><button className="iconbtn" title="Notifications" onClick={async()=>{const n=await request('/notifications').catch(()=>({items:inbox}));setInbox(n.items||[]);setInboxOpen(v=>!v)}}><Bell size={18}/>{unread>0&&<span className="notification-count">{unread}</span>}</button><button className="iconbtn" onClick={async()=>{await load();await refreshInbox();const me=await request('/auth/me');setUser(me.user)}} title="Refresh"><RefreshCw size={18}/></button></div></header>{inboxOpen&&<section className="notification-panel"><h3>Workflow inbox · {unread} unread</h3>{inbox.length===0?<p>No notifications yet.</p>:inbox.map(n=><div className={'notification-item '+(!n.readAt?'unread':'')} key={n._id}><strong>{n.title}</strong><p>{n.message}</p>{n.stock&&<p className="sp-stock-note">{n.stock.name} · Current stock: {n.stock.available} {n.stock.unit} · Remaining request: {n.stock.remaining}</p>}<small>{date(n.createdAt)}</small><div><button className="small" onClick={()=>{if(visibleNav.some(([name])=>name===notificationPage(n))){setPage(notificationPage(n));setInboxOpen(false)}}}>Open module</button> {!n.readAt&&<button className="small" onClick={()=>markRead(n)}>Mark read</button>}</div></div>)}</section>}{popup&&<div className="workflow-backdrop"><section className="workflow-dialog"><Bell size={30}/><h2>{popup.title}</h2><p>{popup.message}</p>{popup.stock&&<p className="sp-stock-note">{popup.stock.name} · Current stock: {popup.stock.available} {popup.stock.unit} · Remaining request: {popup.stock.remaining}</p>}<small>{date(popup.createdAt)}</small><div className="workflow-actions"><button className="primary" onClick={async()=>{if(visibleNav.some(([name])=>name===notificationPage(popup)))setPage(notificationPage(popup));await markRead(popup)}}>Acknowledge & open</button><button className="small" onClick={()=>markRead(popup)}>Dismiss</button></div></section></div>}{error&&<div className="error banner" onClick={()=>setError('')}>{error} <span>×</span></div>}
- {page==='Dashboard'&&<><div className="welcome"><div><span className="eyebrow">OPERATIONS OVERVIEW</span><h2>Good to see you, {user.name.split(' ')[0]}.</h2><p>Here's what's happening across your warehouses today.</p></div><Boxes size={70} strokeWidth={1}/></div><div className="metrics">{[['Active products',dashboard.products],['Warehouses',dashboard.warehouses],['Units in stock',dashboard.totalUnits],['Open purchase orders',dashboard.openOrders]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value??0}</strong><small>Current total</small></div>)}</div><section className="sp-module-home"><h2>{ownerAdmin?(department==='All'?'All factory modules':department+' department'):'My modules'}</h2><div className="sp-module-grid">{displayedCards.map(([n,Icon])=><button key={n} className="sp-module-card" onClick={()=>{setPage(n);setError('')}}><span className="sp-module-icon"><Icon size={23}/></span><strong>{n}</strong></button>)}</div></section><div className="columns"><section className="panel"><h3><AlertTriangle size={18}/> Low stock alerts</h3>{dashboard.lowStock?.length?<div className="tablewrap"><table><thead><tr><th>Product</th><th>Warehouse</th><th>On hand</th><th>Threshold</th></tr></thead><tbody>{dashboard.lowStock.map(x=><tr key={x._id}><td>{x.productId?.name}</td><td>{x.warehouseId?.name}</td><td><span className="danger">{x.quantity}</span></td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div>:<p className="muted">No low-stock alerts in stocked warehouse locations.</p>}</section><section className="panel"><h3>Recent activity</h3>{dashboard.recentMovements?.length?dashboard.recentMovements.map(x=><div className="activity" key={x._id}><span className="activity-dot"/><div><b>{x.productId?.name||'Product'}</b><small>{x.type.replaceAll('_',' ')} · {date(x.createdAt)}</small></div><strong className={x.delta<0?'danger':'positive'}>{x.delta>0?'+':''}{x.delta}</strong></div>):<p className="muted">Stock movements will appear here.</p>}</section></div></>}
- {fields[page]&&<>{canCreateBasic&&<Form title={'Add '+page.slice(0,-1).toLowerCase()} onSubmit={createBasic}>{fields[page].map(([key,label,type])=><label key={key}>{label}<input name={key} type={type||'text'} min={type==='number'?0:undefined} defaultValue={key==='reorderPoint'?10:undefined} required={key!=='location'&&key!=='email'&&key!=='phone'}/></label>)}{page==='Products'&&<><label>Item category<SearchSelect name="category">{Object.entries(itemCategories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</SearchSelect></label><label>Stock unit<SearchSelect name="unit">{['pcs','kg','box','meter'].map(u=><option key={u}>{u}</option>)}</SearchSelect></label><label>Specification / description<input name="description" maxLength={500}/></label><p className="muted">Reorder point: stock level at which replenishment should be considered. Zero is allowed.</p></>}</Form>}<section className="panel"><h3>{page} <span className="count">{data[page.toLowerCase()]?.total||0}</span></h3><div className="tablewrap"><table><thead><tr>{(page==='Products'?['Name','SKU','Category','Specification','Unit','Reorder','Status']:page==='Warehouses'?['Name','Code','Location']:['Name','Email','Phone']).map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{(data[page.toLowerCase()]?.items||[]).map(x=><tr key={x._id}>{(page==='Products'?[x.name,x.sku,itemCategories[x.category]||'Unclassified',x.description,x.unit,x.reorderPoint,x.active?'Active':'Inactive']:page==='Warehouses'?[x.name,x.code,x.location]:[x.name,x.email,x.phone]).map((v,i)=><td key={i}>{v??'—'}</td>)}</tr>)}</tbody></table></div>{!data[page.toLowerCase()]?.items?.length&&<p className="muted">No records yet. Add your first one above.</p>}</section></>}
- {page==='Inventory'&&<>{canEdit&&<Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3"/></label><label>Reason<input required name="reason" placeholder="Opening stock / correction"/></label></Form>}<section className="panel"><h3>Stock balances</h3><div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map(x=><tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity<=x.productId?.reorderPoint?'danger':''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div></section></>}
- {page==='Transfers'&&<>{canEdit&&<Form title="Transfer between warehouses" onSubmit={transfer}><label>Product<SearchSelect required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity"/></label></Form>}<section className="panel"><h3>How transfers work</h3><p className="muted">Both warehouse balances and audit ledger entries are updated in a single database transaction. Insufficient stock blocks the transfer.</p></section></>}
- {page==='Receiving'&&<><section className="panel"><h3>Goods receiving</h3><p className="muted">Receive purchase order lines partially or fully. Stock increases only after successful receipt.</p></section>{orders.filter(po=>['ordered','partial'].includes(po.status)).map(po=><ReceivingForm key={po._id} po={po} products={products} busy={busy} submit={submit}/>)}{!orders.some(po=>['ordered','partial'].includes(po.status))&&<section className="panel"><p className="muted">No submitted purchase orders awaiting receipt. Create and submit a PO first.</p></section>}</>}
- {page==='Purchase Orders'&&<>{canEdit&&<Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1"/></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01"/></label></Form>}<section className="panel"><h3>Purchase orders</h3><div className="tablewrap"><table><thead><tr><th>Order</th><th>Status</th><th>Items</th><th>Value</th><th>Created</th><th>Action</th></tr></thead><tbody>{orders.map(po=><tr key={po._id}><td className="mono">{po._id.slice(-8).toUpperCase()}</td><td><span className="pill">{po.status}</span></td><td>{po.lines.length}</td><td>{money(po.lines.reduce((n,l)=>n+l.quantity*l.unitCost,0))}</td><td>{date(po.createdAt)}</td><td>{canEdit&&po.status==='draft'?<button className="small" onClick={()=>submit('/purchase-orders/'+po._id+'/status',{status:'ordered'},'PATCH')}>Submit order</button>:canEdit&&['ordered','partial'].includes(po.status)?<button className="small" onClick={()=>receive(po)}>Receive remaining</button>:'—'}</td></tr>)}</tbody></table></div></section></>}
- {page==='Company'&&<section className="panel"><h3>Company identity</h3><p><b>{data.company?.company?.name}</b></p><p className="muted">{data.company?.company?.address}</p><p>Joining code: <strong className="mono">{['owner','admin'].includes(user.role)?data.company?.company?.companyCode:'Available from your company owner'}</strong></p><p className="muted">Share the code privately with authorized employees only. New employees start as viewers.</p></section>}
- {page==='Settings'&&ownerAdmin&&<section className="panel"><h3>Employee creation permissions</h3><p className="muted">Owner and admin always have creation access. Other employees require explicit permission.</p><div className="tablewrap"><table><thead><tr><th>Employee</th><th>Role</th><th>Create product / item</th><th>Create supplier</th></tr></thead><tbody>{(data.team?.items||[]).map(u=><tr key={u._id}><td>{u.name}</td><td>{u.role}</td>{['canCreateProduct','canCreateSupplier'].map(k=><td key={k}><input className="permission-switch" type="checkbox" aria-label={u.name+' '+k} checked={['owner','admin'].includes(u.role)||u.permissions?.[k]===true} disabled={busy||['owner','admin'].includes(u.role)} onChange={e=>submit('/team/'+u._id+'/permissions',{canCreateProduct:u.permissions?.canCreateProduct===true,canCreateSupplier:u.permissions?.canCreateSupplier===true,[k]:e.target.checked},'PATCH')}/></td>)}</tr>)}</tbody></table></div></section>}
- {page==='Team'&&<section className="panel"><h3>Team permissions</h3><div className="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Requested role</th><th>Action</th></tr></thead><tbody>{(data.team?.items||[]).map(u=><tr key={u._id}><td>{u.name}</td><td>{u.email}</td><td>{u.role}</td><td>{u.requestedRole||'—'}</td><td>{['owner','admin'].includes(user.role)&&u.role!=='owner'?<SearchSelect defaultValue={u.role} onChange={async e=>{await submit('/team/'+u._id+'/role',{role:e.target.value},'PATCH');await load()}}>{['viewer','admin','quality_manager','qc_inspector','production_user','store_user'].map(r=><option key={r} value={r}>{r}</option>)}</SearchSelect>:'—'}</td></tr>)}</tbody></table></div></section>}
- {['Job Work Orders','Material Inwards','Material Outwards'].includes(page)&&<JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError}/>}{page==='Inspections'&&<SerialInspectionPage data={data} user={user} busy={busy} submit={submit}/>}{page==='Product Master'&&<ProductMasterPage data={data} user={user} busy={busy} submit={submit}/>} {page==='Setup Operations'&&<SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={request}/>} 
- {['Material Requisitions','Material Indents','Material Issues','Manufacturing BOM','Work Orders','Procurement Planning','Job Work Scrap'].includes(page)&&<PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError}/>}
- {page==='Toolroom'&&<ToolroomPage data={data} user={user} busy={busy} submit={submit}/>}
- {['Customers','Machines','Operators','Material Lots','Drawings','Sales Orders','Production Batches','Production Records','Dispatches'].includes(page)&&<ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} load={load} setError={setError}/>}
- {page==='Movements'&&<section className="panel"><h3>Inventory audit ledger</h3><div className="tablewrap"><table><thead><tr><th>Date</th><th>Product</th><th>Warehouse</th><th>Type</th><th>Change</th><th>Balance</th><th>Reference</th></tr></thead><tbody>{movements.map(m=><tr key={m._id}><td>{date(m.createdAt)}</td><td>{m.productId?.name}</td><td>{m.warehouseId?.name}</td><td>{m.type.replaceAll('_',' ')}</td><td className={m.delta<0?'danger':'positive'}>{m.delta>0?'+':''}{m.delta}</td><td>{m.balance}</td><td>{m.reference}</td></tr>)}</tbody></table></div></section>}
- {page==='Dashboard'&&<section className="panel"><h3>Setup-wise manufacturing overview</h3><p className="muted">Live totals from production records; the same physical parts pass through multiple setups. Do not add OK counts across setups.</p><div className="tablewrap"><table><thead><tr><th>Batch</th><th>Setup</th><th>Received</th><th>OK</th><th>Rejected</th><th>Rework pending</th><th>Transferred</th></tr></thead><tbody>{(data.setupexecutions?.items||[]).map(st=>{const b=(data.productionbatches?.items||[]).find(x=>x._id===st.batchId);const routing=(data.processroutings?.items||[]).find(r=>r._id===st.routingId);const name=routing?.steps.find(x=>x._id===st.setupStepId)?.name||'Setup';const r=(data.productionrecords?.items||[]).filter(x=>x.batchId===st.batchId&&x.setupStepId===st.setupStepId);const rw=(data.setupreworks?.items||[]).filter(x=>x.batchId===st.batchId&&x.setupStepId===st.setupStepId);const sum=k=>r.reduce((n,x)=>n+(x[k]||0),0),adjust=k=>rw.reduce((n,x)=>n+(x[k]||0),0);return <tr key={st._id}><td>{b?.batchNumber||'—'}</td><td>{name}</td><td>{st.receivedQuantity}</td><td>{sum('okQuantity')+adjust('recoveredOk')}</td><td>{sum('rejectedQuantity')+adjust('rejected')}</td><td>{sum('reworkQuantity')-adjust('recoveredOk')-adjust('rejected')}</td><td>{st.transferredQuantity}</td></tr>})}</tbody></table></div>{!(data.setupexecutions?.items||[]).length&&<p className="muted">Create a routed batch to see setup progress here.</p>}</section>}
- <footer>StockPilot · Inventory operations workspace · All balances recorded in whole units</footer></main></div>;
+
+async function request(path, method = 'GET', body) {
+  const response = await fetch(API + path, {
+    method,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const raw = await response.text();
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw Error(`API returned non-JSON (${response.status}). Check backend URL, MongoDB and Vite proxy. Response: ${raw.slice(0, 120)}`);
+  }
+  if (!response.ok) {
+    throw Error(typeof data.error === 'string' ? data.error : data.error?.message || data.message || `Request failed (${response.status})`);
+  }
+  return data;
 }
 
-const manufacturingConfig={
- Customers:{endpoint:'customers',roles:['owner','admin'],fields:[['name','Customer name'],['customerCode','Customer code'],['email','Email','email',false],['phone','Phone','text',false]]},
- Operators:{endpoint:'operators',roles:['owner','admin','production_user'],fields:[['name','Operator name'],['employeeCode','Employee code']]},
- Machines:{endpoint:'machines',roles:['owner','admin','production_user'],fields:[['name','Machine name'],['code','Machine code'],['location','Location','text',false]]},
- 'Material Lots':{endpoint:'materiallots',roles:['owner','admin','store_user'],fields:[['lotNumber','Lot number'],['materialName','Material name'],['quantity','Quantity','number'],['supplierId','Supplier','supplier',false],['orderType','Linked order type','orderType'],['orderId','Sales / jobwork order (N/A allowed)','linkedorder',false]]},
- Drawings:{endpoint:'drawings',roles:['owner','admin','quality_manager'],fields:[['productId','Product','product'],['drawingNumber','Drawing number'],['revision','First revision']]},
- 'Sales Orders':{endpoint:'salesorders',roles:['owner','admin'],fields:[['orderNumber','Order number'],['customerId','Customer','customer'],['productId','Product','product'],['quantity','Order quantity','number'],['orderType','Order type','salesType']]},
- 'Production Batches':{endpoint:'productionbatches',roles:['owner','admin','production_user'],fields:[['batchNumber','Batch number'],['orderType','Order type','batchOrderType'],['orderId','Sales / jobwork order','allorders'],['productId','Product','product'],['plannedQuantity','Planned quantity','number'],['drawingId','Drawing (optional)','drawing',false],['drawingRevision','Drawing revision (optional)','text',false],['materialLotIds','Approved material lots (optional)','lots',false],['routingId','Routing (optional)','routing',false]]},
- 'Production Records':{endpoint:'productionrecords',roles:['owner','admin','production_user'],fields:[['batchId','Production batch','batch'],['setupStepId','Routing setup','setupstep',false],['machineId','Machine (optional for manual setup)','machine',false],['quantity','Total produced','number'],['okQuantity','OK quantity','number'],['rejectedQuantity','Rejected quantity','number'],['reworkQuantity','Rework quantity','number'],['operatorId','Operator','operator'],['shift','Shift','shift'],['notes','Notes','text',false]]},
- Inspections:{endpoint:'inspections',roles:['owner','admin','quality_manager','qc_inspector'],fields:[['batchId','Production batch','batch'],['inspectionType','Inspection type','inspectionType'],['populationQuantity','Population quantity','number'],['inspectedQuantity','Sample quantity','number'],['okQuantity','OK quantity','number'],['rejectedQuantity','Rejected quantity','number'],['reworkQuantity','Rework quantity','number'],['samplingMethod','Sampling method','text',false],['parameterName','Parameter name'],['lowerTolerance','Lower tolerance','decimal'],['upperTolerance','Upper tolerance','decimal'],['actualValue','Actual value','decimal']]},
- Dispatches:{endpoint:'dispatches',roles:['owner','admin','store_user'],fields:[['batchId','Production batch','batch'],['dispatchNumber','Dispatch number'],['quantity','Dispatch quantity','number']]}
-};
-function ManufacturingPage({page,data,user,busy,submit,request,load,setError}){
- const [selectedBatchId,setSelectedBatchId]=useState('');
- const cfg=manufacturingConfig[page], items=page==='Sales Orders'?(data['salesorders/fulfillment']?.items||data[cfg.endpoint]?.items||[]):data[cfg.endpoint]?.items||[];
- const lists={supplier:data.suppliers?.items||[],product:data.products?.items||[],customer:data.customers?.items||[],machine:data.machines?.items||[],operator:data.operators?.items||[],salesorder:data.salesorders?.items||[],allorders:[...(data.salesorders?.items||[]),...(data.jobworkorders?.items||[])],batch:data.productionbatches?.items||[],routing:data.processroutings?.items||[],setupstep:(data.processroutings?.items||[]).flatMap(r=>r.steps.map(step=>({...step,routingRevision:r.revision}))),drawing:data.drawings?.items||[],lots:(data.materiallots?.items||[]).filter(x=>x.qcStatus==='pass')};
- const names={supplier:x=>x.name,product:x=>`${x.name} (${x.sku})`,customer:x=>x.name,machine:x=>x.name,operator:x=>`${x.name} (${x.employeeCode})`,salesorder:x=>x.orderNumber,allorders:x=>x.orderNumber,batch:x=>x.batchNumber,routing:x=>`${x.revision} · ${(data.products?.items||[]).find(p=>p._id===x.productId)?.sku||''}`,setupstep:x=>`${x.name} (${x.routingRevision})`,drawing:x=>`${x.drawingNumber} (${x.revisions?.map(r=>r.revision).join(', ')})`,lots:x=>`${x.lotNumber} (${x.materialName})`};
- const selectedBatch=lists.batch.find(b=>String(b._id)===String(selectedBatchId));
- const selectedProduct=lists.product.find(p=>String(p._id)===String(selectedBatch?.productId?._id||selectedBatch?.productId));
- const selectedRouting=lists.routing.find(r=>String(r._id)===String(selectedBatch?.routingId?._id||selectedBatch?.routingId));
- const productSetupSteps=page==='Production Records'?(selectedRouting?.steps||[]).map(step=>({...step,routingRevision:selectedRouting.revision})):lists.setupstep;
- const canCreate=cfg.roles.includes(user.role);
- async function create(e){e.preventDefault();const form=e.currentTarget;const d=Object.fromEntries(new FormData(form));for(const [key,,kind] of cfg.fields){if(kind==='number'||kind==='decimal')d[key]=Number(d[key]);if(kind==='lots')d[key]=d[key]?[d[key]]:[];if((d[key]===''||d[key]===undefined)&&kind!=='lots')delete d[key]}
- if(page==='Production Records'){const batch=lists.batch.find(x=>x._id===d.batchId);if(batch?.routingId&&!d.setupStepId){setError('Select a setup for routed production');return}if(!batch?.routingId)delete d.setupStepId}
- if(page==='Production Batches'&&d.routingId){const routing=lists.routing.find(x=>x._id===d.routingId);if(routing?.productId!==d.productId){setError('Routing must belong to selected product');return}}
- if(page==='Production Batches'&&d.orderType==='jobwork'&&!lists.allorders.some(x=>x._id===d.orderId&&x.orderedQuantity!==undefined)){setError('Select a job work order for jobwork batch');return}
- if(page==='Material Lots'){if(d.orderType==='na')delete d.orderId;else if(!d.orderId){setError('Choose the linked sales/jobwork order');return}else if(!lists.allorders.some(x=>x._id===d.orderId&&(d.orderType==='jobwork'?x.orderedQuantity!==undefined:x.orderedQuantity===undefined))){setError('Order does not match selected order type');return}}
- if(page==='Inspections'){d.measurements=[{parameterName:d.parameterName,lowerTolerance:d.lowerTolerance,upperTolerance:d.upperTolerance,actualValue:d.actualValue}];delete d.parameterName;delete d.lowerTolerance;delete d.upperTolerance;delete d.actualValue}
- if(await submit('/'+cfg.endpoint,d)){form.reset();setSelectedBatchId('');}}
- async function action(path,body={},method='POST'){await submit(path,body,method)}
- const label=x=>x.name||x.batchNumber||x.orderNumber||x.lotNumber||x.drawingNumber||x.dispatchNumber||x.code||x._id;
- return <><section className="panel"><h3>{page} <span className="count">{data[cfg.endpoint]?.total??items.length}</span></h3><p className="muted">Manage real manufacturing records directly in your workspace. All requests use authenticated APIs.</p></section>
- {canCreate&&<form className="panel form" onSubmit={create}><h3>Create {page.slice(0,-1)}</h3><div className="form-grid">{cfg.fields.map(([key,title,kind='text',required=true])=><React.Fragment key={key}><label>{title}{kind==='orderType'?<SearchSelect name={key} required><option value="na">N/A — dummy or unallocated lot</option><option value="sales">Sales order</option><option value="jobwork">Jobwork order</option></SearchSelect>:kind==='batchOrderType'?<SearchSelect name={key}><option value="sales">Sales order</option><option value="jobwork">Job work order</option></SearchSelect>:kind==='salesType'?<SearchSelect name={key}><option value="sales">In-house sales order</option></SearchSelect>:kind==='linkedorder'?<SearchSelect name={key}><option value="">N/A — no order</option>{lists.allorders.map(x=><option key={x._id} value={x._id}>{x.orderNumber} ({x.orderedQuantity!==undefined?'jobwork':'sales'})</option>)}</SearchSelect>:kind==='shift'?<SearchSelect name={key} required><option value="Day">Day</option><option value="Night">Night</option><option value="A">Shift A</option><option value="B">Shift B</option><option value="C">Shift C</option></SearchSelect>:lists[kind]?<SearchSelect name={key} required={required} disabled={page==='Production Records'&&kind==='setupstep'&&!selectedBatch} onChange={page==='Production Records'&&kind==='batch'?e=>setSelectedBatchId(e.target.value):undefined}><option value="">Select {title.toLowerCase()}</option>{(kind==='setupstep'?productSetupSteps:lists[kind]).map(x=><option key={x._id} value={x._id}>{names[kind](x)}</option>)}</SearchSelect>:kind==='inspectionType'?<SearchSelect name={key} required><option value="incoming">Incoming</option><option value="in_process">In-process</option><option value="final">Final</option></SearchSelect>:<input name={key} required={required} type={kind==='decimal'||kind==='number'?'number':kind} step={kind==='decimal'?'any':kind==='number'?'1':undefined} min={kind==='number'?0:undefined}/>}</label>{page==='Production Records'&&key==='batchId'&&selectedBatch&&<div className="selected-product-info" role="status"><strong>Selected product:</strong> {selectedProduct?`${selectedProduct.name} (${selectedProduct.sku||'No SKU'})`:'Product not found'} <span>· Batch: {selectedBatch.batchNumber}</span></div>}{page==='Production Records'&&key==='setupStepId'&&selectedBatch&&!selectedRouting&&<p className="muted">This batch has no assigned routing; setup selection is optional.</p>}</React.Fragment>)}</div><button className="primary" disabled={busy}><Plus size={16}/> {busy?'Saving…':'Create record'}</button></form>}
- <section className="panel"><h3>Saved records</h3><div className="tablewrap"><table><thead><tr><th>Record</th><th>Status / details</th><th>Created</th><th>Actions</th></tr></thead><tbody>{items.map(x=><tr key={x._id}><td><strong>{label(x)}</strong><small style={{display:'block',opacity:.6}}>{x._id}</small></td><td>{x.qcStatus||x.status||x.overallResult||x.customerCode||x.code||x.revisions?.map(r=>r.revision).join(', ')||'—'}{page==='Material Lots'&&<small style={{display:'block'}}>Order: {x.orderType==='na'?'N/A':`${x.orderType||'N/A'} · ${lists.allorders.find(o=>o._id===x.orderId)?.orderNumber||'—'}`} · Notes: {x.qcNotes||'Awaiting QC'}</small>}{['Production Batches','Production Records','Inspections'].includes(page)&&<small style={{display:'block'}}>OK: {x.okQuantity??(x.actualQuantityProduced??0)-(x.rejectedQuantity||0)-(x.reworkQuantity||0)} · Rejected: {x.rejectedQuantity||0} · Rework: {x.reworkQuantity||0}{x.shift?` · Shift: ${x.shift}`:''}{x.operatorId?` · Operator: ${lists.operator.find(o=>o._id===x.operatorId)?.name||'Assigned'}`:''}</small>}</td><td>{date(x.createdAt)}</td><td><div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
- {page==='Material Lots'&&x.qcStatus==='pending'&&['owner','admin','quality_manager','qc_inspector'].includes(user.role)&&<><button className="small" onClick={()=>action(`/materiallots/${x._id}/qc`,{qcStatus:'pass',qcNotes:window.prompt('QC notes','Incoming material accepted')||'Accepted'})}>QC Pass</button><button className="small" onClick={()=>action(`/materiallots/${x._id}/qc`,{qcStatus:'fail',qcNotes:window.prompt('Reason for rejection','')||'Rejected'})}>QC Fail</button></>}
- {page==='Drawings'&&canCreate&&<button className="small" onClick={()=>{const revision=window.prompt('New revision code');if(revision)action(`/drawings/${x._id}/revisions`,{revision,notes:''})}}>Add revision</button>}
- {page==='Production Batches'&&canCreate&&!x.routingId&&<button className="small" onClick={()=>{const produced=window.prompt('Actual produced quantity',String(x.actualQuantityProduced||0));if(produced===null)return;const rejected=window.prompt('Rejected quantity',String(x.rejectedQuantity||0));if(rejected===null)return;const rework=window.prompt('Rework quantity',String(x.reworkQuantity||0));if(rework===null)return;action(`/productionbatches/${x._id}`,{actualQuantityProduced:Number(produced),rejectedQuantity:Number(rejected),reworkQuantity:Number(rework),status:'qc_pending'},'PATCH')}}>Update output</button>}
- {page==='Production Batches'&&canCreate&&x.reworkQuantity>0&&<button className="small" onClick={()=>{const ok=window.prompt('Reworked parts now OK', '0');if(ok===null)return;const rejected=window.prompt('Reworked parts now rejected','0');if(rejected===null)return;const notes=window.prompt('Rework disposition notes','Rework completed');if(notes===null)return;action(`/productionbatches/${x._id}/resolve-rework`,{recoveredOk:Number(ok),rejected:Number(rejected),notes})}}>Resolve rework</button>}
- {page==='Production Batches'&&<button className="small" onClick={async()=>{try{const t=await request(`/batches/${x._id}/traceability`);window.alert(JSON.stringify(t,null,2))}catch(e){setError(e.message)}}}>Traceability</button>}
- {page==='Inspections'&&['owner','admin','quality_manager'].includes(user.role)&&!x.approvedAt&&<button className="small" onClick={()=>action(`/inspections/${x._id}/approve`)}>Approve QC</button>}
- </div></td></tr>)}</tbody></table></div>{!items.length&&<p className="muted">No records yet. Use the form above to create the first one.</p>}</section></>;
+const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
+const date = (s) => (s ? new Date(s).toLocaleString() : '—');
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState('Dashboard');
+  const [financeTab, setFinanceTab] = useState('gateway');
+  const [hrTab, setHrTab] = useState('overview');
+  const [data, setData] = useState({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [sideFilter, setSideFilter] = useState('');
+  const [hubDomain, setHubDomain] = useState('All');
+  const [collapsed, setCollapsed] = useState({});
+  const [pinnedIds, setPinnedIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('sp_pinned_modules') || '["Finance:vouchers","Finance:statements","HR:payroll","HR:attendance","Production Batches","Inventory"]');
+    } catch {
+      return [];
+    }
+  });
+  const [mode, setMode] = useState(
+    window.location.pathname === '/verify-email' ? 'verify' : window.location.pathname === '/reset-password' ? 'reset' : 'login',
+  );
+  const [notice, setNotice] = useState('');
+  const [inbox, setInbox] = useState([]);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [popup, setPopup] = useState(null);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const refreshInbox = async (showPopup = false) => {
+    if (!user && !showPopup) return;
+    try {
+      const result = await request('/notifications');
+      setInbox(result.items || []);
+      if (showPopup) {
+        const unseen = (result.items || []).filter((x) => !x.readAt);
+        if (unseen.length) setPopup(unseen[0]);
+      }
+    } catch (e) {
+      console.warn('Notification refresh:', e.message);
+    }
+  };
+
+  const load = async () => {
+    try {
+      const endpoints = [
+        'dashboard', 'products', 'warehouses', 'suppliers', 'stock', 'movements', 'purchase-orders',
+        'operators', 'company', 'team', 'customers', 'machines', 'materiallots', 'drawings',
+        'salesorders', 'jobworkorders', 'jobworkmovements', 'productionbatches', 'productionrecords',
+        'inspections', 'dispatches', 'processroutings', 'qctemplates', 'setupexecutions',
+        'setuptransfers', 'setupreworks', 'dispatch-readiness', 'toolitems', 'toolbalances',
+        'toolmovements', 'toolregrinds', 'salesorders/fulfillment', 'jobworkorders/fulfillment',
+        'materialrequisitions', 'materialindents', 'materialissues', 'manufacturingboms',
+        'manufacturingworkorders', 'jobworkscrap', 'employees/options', 'procurement/requirements',
+      ];
+      for (let i = 0; i < endpoints.length; i += 6) {
+        const results = await Promise.all(
+          endpoints.slice(i, i + 6).map((x) => request('/' + x).then((v) => [x, v]).catch(() => [x, {}])),
+        );
+        setData((prev) => ({ ...prev, ...Object.fromEntries(results) }));
+      }
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  useEffect(() => {
+    request('/auth/me')
+      .then(async (r) => {
+        setUser(r.user);
+        await load();
+        const n = await request('/notifications').catch(() => ({ items: [] }));
+        setInbox(n.items || []);
+        setPopup((n.items || []).find((x) => !x.readAt) || null);
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function submit(path, body, method = 'POST') {
+    setBusy(true);
+    setError('');
+    try {
+      await request(path, method, body);
+      await load();
+      await refreshInbox();
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function authSubmit(e) {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      const endpoint =
+        mode === 'register' ? 'register' : mode === 'employee' ? 'register-employee' : mode === 'login' ? 'login' : mode === 'forgot' ? 'forgot-password' : mode === 'resend' ? 'resend-verification' : mode === 'verify' ? 'verify-email' : 'reset-password';
+      if (mode === 'login') d.identifier = d.identifier?.trim();
+      if (['verify', 'reset'].includes(mode)) d.token = new URLSearchParams(window.location.search).get('token');
+      const r = await request('/auth/' + endpoint, 'POST', d);
+      if (r.user) {
+        setUser(r.user);
+        await load();
+        const n = await request('/notifications').catch(() => ({ items: [] }));
+        setInbox(n.items || []);
+        setPopup((n.items || []).find((x) => !x.readAt) || null);
+      } else {
+        setNotice(r.companyCode ? `${r.message} Your company code: ${r.companyCode}` : r.message || 'Request completed');
+        setMode('login');
+        window.history.replaceState({}, '', '/');
+      }
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const visibleModules = useMemo(() => MODULES.filter((m) => isModuleVisible(m, user)), [user]);
+
+  function openModule(mod) {
+    setPage(mod.page);
+    if (mod.page === 'Finance & Tally' && mod.subTab) setFinanceTab(mod.subTab);
+    if (mod.page === 'HR & Admin' && mod.subTab) setHrTab(mod.subTab);
+    setError('');
+    setMobileMenu(false);
+  }
+
+  function togglePin(idVal, e) {
+    e.stopPropagation();
+    setPinnedIds((prev) => {
+      const next = prev.includes(idVal) ? prev.filter((x) => x !== idVal) : [...prev, idVal];
+      localStorage.setItem('sp_pinned_modules', JSON.stringify(next));
+      return next;
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="erp-shell">
+        <aside className="erp-sidebar"><div className="erp-brand"><div className="erp-brand-logo">StockPilot ERP</div></div>{Array.from({ length: 9 }, (_, i) => <div key={i} className="skeleton" style={{ height: 28, margin: '16px 20px' }} />)}</aside>
+        <main className="erp-main"><div className="skeleton" style={{ height: 45, width: '45%', marginBottom: 25 }} /><div className="metrics">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 115 }} />)}</div><div className="skeleton" style={{ height: 280, marginTop: 25 }} /></main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="auth">
+        <div className="auth-info">
+          <div className="hero-glow" />
+          <div className="hero-grid" />
+          <div className="logo"><Boxes size={34} /> StockPilot ERP <span className="logo-dot">●</span></div>
+          <div className="hero-content">
+            <div className="hero-badge">● COMPLETE MANUFACTURING ERP</div>
+            <h1>Finance, HR &amp;<br />Shopfloor.<br /><em>Perfectly in sync.</em></h1>
+            <p>Full-stack manufacturing ERP with Tally-grade Accounting &amp; GST, HR &amp; Payroll, Production Routing, Quality Control, Toolroom &amp; Inventory.</p>
+            <div className="hero-visual">
+              <div className="hero-visual-top"><span>UNIFIED FACTORY COMMAND</span><span className="pulse-dot">● All modules active</span></div>
+              <div className="hero-bars">{[42, 70, 55, 86, 64, 94, 73, 100, 82, 92].map((v, i) => <div key={i} style={{ height: v + '%', animationDelay: i * 0.12 + 's' }} />)}</div>
+              <div className="hero-visual-bottom"><span>Tally Finance · HR Payroll · MES</span><strong>Real-time sync</strong></div>
+            </div>
+            <div className="auth-stats"><span>Tally Accounting &amp; GST</span><span>HR, Attendance &amp; Payroll</span><span>MES &amp; Quality Control</span></div>
+          </div>
+        </div>
+        <div className="auth-side">
+          <form className="auth-form" onSubmit={authSubmit}>
+            <div className="eyebrow">WELCOME TO STOCKPILOT ERP</div>
+            <h2>{{ login: 'Welcome back', register: 'Register your company', employee: 'Join your company', forgot: 'Reset your password', resend: 'Verify your account', verify: 'Confirm your email', reset: 'Set a new password' }[mode]}</h2>
+            <p className="muted">{{ login: 'Your manufacturing, finance, and HR operations in one place.', register: 'Register your factory first. After owner email verification, receive your six-letter joining code.', employee: 'Enter your verified company code to join an existing workspace.', forgot: 'We will email you a secure password reset link.', resend: 'Request a new verification link.', verify: 'Confirm your email address to activate your workspace.', reset: 'Choose a strong new password.' }[mode]}</p>
+            {mode === 'register' && (
+              <>
+                <label>Company name<input name="organization" required placeholder="Acme Industries" /></label>
+                <label>Company email<input name="companyEmail" type="email" required placeholder="office@company.com" /></label>
+                <label>GST number (optional)<input name="gstNumber" placeholder="24AAAAA0000A1Z5" /></label>
+                <label>Company address<input name="address" required minLength={5} placeholder="Factory address, city, state" /></label>
+                <label>Phone (optional)<input name="phone" /></label>
+                <label>Factory type<SearchSelect name="factoryType"><option value="manufacturer">In-house manufacturer</option><option value="job_worker">Job worker</option></SearchSelect></label>
+                <label>Full name<input name="name" required placeholder="Your name" /></label>
+                <label>Username<input name="username" required minLength={3} pattern="[a-zA-Z0-9_]{3,30}" placeholder="your_username" /></label>
+              </>
+            )}
+            {mode === 'employee' && (
+              <>
+                <label>Six-letter company code<input name="companyCode" required minLength={6} maxLength={6} placeholder="ABCDEF" /></label>
+                <label>Full name<input name="name" required /></label>
+                <label>Username<input name="username" required minLength={3} /></label>
+                <label>Requested department / role
+                  <SearchSelect name="requestedRole" required>
+                    <option value="production_user">Production</option>
+                    <option value="qc_inspector">QC Inspector</option>
+                    <option value="quality_manager">Quality Manager</option>
+                    <option value="store_user">Store / Toolroom</option>
+                    <option value="finance_manager">Finance Manager</option>
+                    <option value="accountant">Accountant</option>
+                    <option value="hr_manager">HR Manager</option>
+                    <option value="hr_executive">HR Executive</option>
+                    <option value="viewer">Viewer</option>
+                  </SearchSelect>
+                </label>
+                <p className="muted">Your selected role requires owner/admin approval.</p>
+              </>
+            )}
+            {['register', 'employee', 'forgot', 'resend'].includes(mode) && <label>Work email<input type="email" name="email" required placeholder="you@company.com" /></label>}
+            {mode === 'login' && <label>Email or username<input name="identifier" required placeholder="you@company.com or username" /></label>}
+            {['register', 'employee', 'login', 'reset'].includes(mode) && <label>Password<input type="password" name="password" required minLength={mode === 'login' ? 1 : 10} placeholder="At least 10 characters" /></label>}
+            {notice && <p className="success-message">{notice}</p>}
+            {error && <p className="error">{error}</p>}
+            <button disabled={busy} className="primary">{busy ? 'Please wait…' : { login: 'Sign in', register: 'Register company', employee: 'Join company', forgot: 'Send reset link', resend: 'Resend verification', verify: 'Verify email', reset: 'Update password' }[mode]}</button>
+            <div className="auth-links">
+              <button type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setNotice(''); }}>{mode === 'login' ? 'Create a workspace' : 'Back to sign in'}</button>
+              {mode === 'login' && <button type="button" onClick={() => { setMode('employee'); setError(''); setNotice(''); }}>Join with company code</button>}
+              {mode === 'login' && <button type="button" onClick={() => { setMode('forgot'); setError(''); }}>Forgot password?</button>}
+              {mode === 'login' && <button type="button" onClick={() => { setMode('resend'); setError(''); }}>Resend verification</button>}
+            </div>
+          </form>
+          <p className="auth-footer">SECURE OPERATIONS · VERIFIED EMAIL ACCESS</p>
+        </div>
+      </main>
+    );
+  }
+
+  const ownerAdmin = ['owner', 'admin'].includes(user.role);
+  const notificationPage = (n) => (n.kind === 'requisition' && user.role === 'store_user' ? 'Material Issues' : n.targetPage);
+  const unread = inbox.filter((n) => !n.readAt).length;
+  async function markRead(n) {
+    try {
+      await request('/notifications/' + n._id + '/read', 'PATCH');
+      setInbox((old) => old.map((x) => (x._id === n._id ? { ...x, readAt: new Date().toISOString() } : x)));
+      setPopup(null);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  const products = data.products?.items || [];
+  const warehouses = data.warehouses?.items || [];
+  const suppliers = data.suppliers?.items || [];
+  const stock = data.stock?.items || [];
+  const orders = data['purchase-orders']?.items || [];
+  const movements = data.movements?.items || [];
+  const dashboard = data.dashboard || {};
+  const canCreateBasic = page === 'Products' ? ownerAdmin || user.permissions?.canCreateProduct : page === 'Suppliers' ? ownerAdmin || user.permissions?.canCreateSupplier : ownerAdmin || user.role === 'store_user';
+  const canEdit = ['owner', 'admin', 'store_user'].includes(user.role);
+  const select = (items, label = 'Select') => <><option value="">{label}</option>{items.map((x) => <option key={x._id} value={x._id}>{x.name}{x.sku ? ' · ' + x.sku : ''}</option>)}</>;
+  const fields = { Products: [['name', 'Product name'], ['sku', 'SKU'], ['reorderPoint', 'Reorder point', 'number']], Warehouses: [['name', 'Warehouse name'], ['code', 'Warehouse code'], ['location', 'Location']], Suppliers: [['name', 'Supplier name'], ['email', 'Email', 'email'], ['phone', 'Phone']] };
+
+  async function createBasic(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const raw = Object.fromEntries(new FormData(form));
+    if (page === 'Products') raw.reorderPoint = Number(raw.reorderPoint ?? 10);
+    if (await submit('/' + page.toLowerCase(), raw)) form.reset();
+  }
+  async function adjust(e) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    f.delta = Number(f.delta);
+    if (await submit('/stock/adjust', f)) e.currentTarget.reset();
+  }
+  async function transfer(e) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    f.quantity = Number(f.quantity);
+    if (await submit('/stock/transfer', f)) e.currentTarget.reset();
+  }
+  async function newOrder(e) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    const body = { supplierId: f.supplierId, warehouseId: f.warehouseId, lines: [{ productId: f.productId, quantity: Number(f.quantity), unitCost: Number(f.unitCost) }] };
+    if (await submit('/purchase-orders', body)) e.currentTarget.reset();
+  }
+  async function receive(po) {
+    const lines = po.lines.filter((x) => x.received < x.quantity).map((x) => ({ productId: String(x.productId), quantity: x.quantity - x.received }));
+    if (lines.length && window.confirm('Receive all remaining items into inventory?')) await submit('/purchase-orders/' + po._id + '/receive', { lines });
+  }
+
+  const Form = ({ children, onSubmit, title }) => (
+    <form className="panel form" onSubmit={onSubmit}>
+      <h3>{title}</h3>
+      <div className="form-grid">{children}</div>
+      <button disabled={busy} className="primary"><Plus size={16} />{busy ? 'Saving…' : 'Submit'}</button>
+    </form>
+  );
+
+  const sideQuery = sideFilter.trim().toLowerCase();
+  const pinnedModules = visibleModules.filter((m) => pinnedIds.includes(m.id));
+  const currentMod = visibleModules.find(
+    (m) =>
+      m.page === page &&
+      (m.page === 'Finance & Tally' ? m.subTab === financeTab : m.page === 'HR & Admin' ? m.subTab === hrTab : true),
+  );
+
+  return (
+    <div className="erp-shell">
+      <aside className={`erp-sidebar ${mobileMenu ? 'open' : ''}`}>
+        <div className="erp-brand">
+          <div className="erp-brand-logo"><Boxes size={22} /> <span>StockPilot ERP</span></div>
+          <button type="button" className="erp-mobile-close" onClick={() => setMobileMenu(false)}><X size={18} /></button>
+        </div>
+
+        <div className="erp-side-search">
+          <Search size={14} />
+          <input
+            value={sideFilter}
+            onChange={(e) => setSideFilter(e.target.value)}
+            placeholder="Filter modules…"
+            aria-label="Filter navigation modules"
+          />
+          {sideFilter && <button type="button" onClick={() => setSideFilter('')}>×</button>}
+        </div>
+
+        <nav className="erp-nav">
+          {DOMAIN_GROUPS.map((grp) => {
+            const grpMods = visibleModules.filter(
+              (m) =>
+                m.group === grp.id &&
+                (!sideQuery || m.label.toLowerCase().includes(sideQuery) || m.keywords.toLowerCase().includes(sideQuery) || m.group.toLowerCase().includes(sideQuery)),
+            );
+            if (!grpMods.length) return null;
+            const isCollapsed = !sideQuery && collapsed[grp.id];
+            return (
+              <div key={grp.id} className="erp-nav-section">
+                <button
+                  type="button"
+                  className="erp-nav-header"
+                  onClick={() => setCollapsed((p) => ({ ...p, [grp.id]: !p[grp.id] }))}
+                >
+                  <span>{grp.label}</span>
+                  {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                </button>
+                {!isCollapsed &&
+                  grpMods.map((m) => {
+                    const Icon = m.icon;
+                    const isActive =
+                      page === m.page &&
+                      (m.page === 'Finance & Tally' ? financeTab === m.subTab : m.page === 'HR & Admin' ? hrTab === m.subTab : true);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`erp-nav-item ${isActive ? 'active' : ''}`}
+                        onClick={() => openModule(m)}
+                      >
+                        <Icon size={16} />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="erp-side-footer">
+          <div className="avatar">{user.name?.slice(0, 2).toUpperCase()}</div>
+          <div className="erp-user-meta">
+            <strong>{user.name}</strong>
+            <small>{user.role.replaceAll('_', ' ')}</small>
+          </div>
+          <button
+            type="button"
+            title="Logout"
+            onClick={async () => {
+              try { await request('/auth/logout', 'POST'); } catch {}
+              setUser(null);
+              setData({});
+              setPage('Dashboard');
+            }}
+          >
+            <LogOut size={16} />
+          </button>
+        </div>
+      </aside>
+
+      {mobileMenu && <div className="erp-backdrop" onClick={() => setMobileMenu(false)} />}
+
+      <main className="erp-main">
+        <header className="erp-topbar">
+          <div className="erp-top-left">
+            <button type="button" className="hamburger" onClick={() => setMobileMenu(true)} aria-label="Open menu">
+              <Menu size={18} />
+            </button>
+            <div>
+              <div className="eyebrow">{currentMod ? currentMod.group.toUpperCase() : 'MANUFACTURING ERP'}</div>
+              <h1>{currentMod?.label || page}</h1>
+            </div>
+          </div>
+
+          <button type="button" className="erp-cmd-trigger" onClick={() => setCmdOpen(true)}>
+            <Search size={15} />
+            <span>Search any module, Tally voucher, GST, Payroll, Gate Pass…</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+
+          <div className="top-actions">
+            <span className="tag">{user.role.replaceAll('_', ' ')}</span>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Notifications"
+              onClick={async () => {
+                const n = await request('/notifications').catch(() => ({ items: inbox }));
+                setInbox(n.items || []);
+                setInboxOpen((v) => !v);
+              }}
+            >
+              <Bell size={18} />
+              {unread > 0 && <span className="notification-count">{unread}</span>}
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Refresh workspace"
+              onClick={async () => {
+                await load();
+                await refreshInbox();
+                const me = await request('/auth/me');
+                setUser(me.user);
+              }}
+            >
+              <RefreshCw size={18} />
+            </button>
+          </div>
+        </header>
+
+        {inboxOpen && (
+          <section className="notification-panel">
+            <h3>Workflow inbox · {unread} unread</h3>
+            {inbox.length === 0 ? (
+              <p>No notifications yet.</p>
+            ) : (
+              inbox.map((n) => (
+                <div className={'notification-item ' + (!n.readAt ? 'unread' : '')} key={n._id}>
+                  <strong>{n.title}</strong>
+                  <p>{n.message}</p>
+                  {n.stock && <p className="sp-stock-note">{n.stock.name} · Current stock: {n.stock.available} {n.stock.unit}</p>}
+                  <small>{date(n.createdAt)}</small>
+                  <div>
+                    <button className="small" onClick={() => { setPage(notificationPage(n)); setInboxOpen(false); }}>Open module</button>
+                    {!n.readAt && <button className="small" onClick={() => markRead(n)}>Mark read</button>}
+                  </div>
+                </div>
+              ))
+            )}
+          </section>
+        )}
+
+        {popup && (
+          <div className="workflow-backdrop">
+            <section className="workflow-dialog">
+              <Bell size={30} />
+              <h2>{popup.title}</h2>
+              <p>{popup.message}</p>
+              <small>{date(popup.createdAt)}</small>
+              <div className="workflow-actions">
+                <button className="primary" onClick={async () => { setPage(notificationPage(popup)); await markRead(popup); }}>Acknowledge &amp; open</button>
+                <button className="small" onClick={() => markRead(popup)}>Dismiss</button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {error && <div className="error banner" onClick={() => setError('')}>{error} <span>×</span></div>}
+
+        {page === 'Dashboard' && (
+          <>
+            <div className="welcome">
+              <div>
+                <span className="eyebrow" style={{ color: '#93c5fd' }}>MANUFACTURING ERP COMMAND CENTER</span>
+                <h2>Welcome back, {user.name.split(' ')[0]}.</h2>
+                <p>Use the categorized sidebar, pinned modules below, or press <b>Ctrl+K</b> to jump directly to any Finance, HR, Production, Quality, or Store module.</p>
+              </div>
+              <button type="button" className="welcome-cta" onClick={() => setCmdOpen(true)}>
+                <Search size={16} /> Quick Find Module
+              </button>
+            </div>
+
+            <div className="metrics">
+              <div className="metric"><span>Active Products</span><strong className="num">{dashboard.products ?? 0}</strong><small>Catalog SKUs</small></div>
+              <div className="metric"><span>Warehouses</span><strong className="num">{dashboard.warehouses ?? 0}</strong><small>Storage plants</small></div>
+              <div className="metric"><span>Units in Stock</span><strong className="num">{dashboard.totalUnits ?? 0}</strong><small>Whole units on hand</small></div>
+              <div className="metric"><span>Open Purchase Orders</span><strong className="num">{dashboard.openOrders ?? 0}</strong><small>Awaiting receipt</small></div>
+            </div>
+
+            {pinnedModules.length > 0 && (
+              <section className="panel">
+                <div className="section-heading" style={{ marginBottom: 14 }}>
+                  <h3><Star size={16} /> Pinned Quick-Access Modules</h3>
+                  <span className="muted">Click ☆ on any card below to pin/unpin</span>
+                </div>
+                <div className="hub-grid">
+                  {pinnedModules.map((m) => {
+                    const Icon = m.icon;
+                    return (
+                      <div key={m.id} className="hub-card" onClick={() => openModule(m)} role="button" tabIndex={0}>
+                        <div className="hub-card-top">
+                          <span className="hub-icon"><Icon size={20} /></span>
+                          <button type="button" className="pin-btn pinned" title="Unpin" onClick={(e) => togglePin(m.id, e)}><Star size={14} fill="currentColor" /></button>
+                        </div>
+                        <strong>{m.label}</strong>
+                        <small>{m.desc}</small>
+                        <span className="hub-badge">{m.group}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="panel">
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 16 }}>
+                <h3>All ERP Modules by Department</h3>
+                <div className="tool-tabs" style={{ marginTop: 0 }}>
+                  {['All', ...DOMAIN_GROUPS.filter((g) => g.id !== 'Overview').map((g) => g.id)].map((d) => (
+                    <button key={d} type="button" className={hubDomain === d ? 'active' : ''} onClick={() => setHubDomain(d)}>{d}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="hub-grid">
+                {visibleModules
+                  .filter((m) => m.id !== 'Dashboard' && (hubDomain === 'All' || m.group === hubDomain))
+                  .map((m) => {
+                    const Icon = m.icon;
+                    const isPinned = pinnedIds.includes(m.id);
+                    return (
+                      <div key={m.id} className="hub-card" onClick={() => openModule(m)} role="button" tabIndex={0}>
+                        <div className="hub-card-top">
+                          <span className="hub-icon"><Icon size={20} /></span>
+                          <button type="button" className={`pin-btn ${isPinned ? 'pinned' : ''}`} title="Pin module" onClick={(e) => togglePin(m.id, e)}>
+                            <Star size={14} fill={isPinned ? 'currentColor' : 'none'} />
+                          </button>
+                        </div>
+                        <strong>{m.label}</strong>
+                        <small>{m.desc}</small>
+                        <span className="hub-badge">{m.group}</span>
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+
+            <div className="columns">
+              <section className="panel">
+                <h3><AlertTriangle size={18} /> Low stock alerts</h3>
+                {dashboard.lowStock?.length ? (
+                  <div className="tablewrap"><table><thead><tr><th>Product</th><th>Warehouse</th><th>On hand</th><th>Threshold</th></tr></thead><tbody>{dashboard.lowStock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.warehouseId?.name}</td><td><span className="danger">{x.quantity}</span></td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div>
+                ) : (
+                  <p className="muted">No low-stock alerts in stocked warehouse locations.</p>
+                )}
+              </section>
+              <section className="panel">
+                <h3>Recent inventory activity</h3>
+                {dashboard.recentMovements?.length ? (
+                  dashboard.recentMovements.map((x) => (
+                    <div className="activity" key={x._id}><span className="activity-dot" /><div><b>{x.productId?.name || 'Product'}</b><small>{x.type.replaceAll('_', ' ')} · {date(x.createdAt)}</small></div><strong className={x.delta < 0 ? 'danger' : 'positive'}>{x.delta > 0 ? '+' : ''}{x.delta}</strong></div>
+                  ))
+                ) : (
+                  <p className="muted">Stock movements will appear here.</p>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {page === 'Finance & Tally' && (
+          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} />
+        )}
+
+        {page === 'HR & Admin' && (
+          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} />
+        )}
+
+        {fields[page] && (
+          <>
+            {canCreateBasic && (
+              <Form title={'Add ' + page.slice(0, -1).toLowerCase()} onSubmit={createBasic}>
+                {fields[page].map(([key, label, type]) => (
+                  <label key={key}>{label}<input name={key} type={type || 'text'} min={type === 'number' ? 0 : undefined} defaultValue={key === 'reorderPoint' ? 10 : undefined} required={key !== 'location' && key !== 'email' && key !== 'phone'} /></label>
+                ))}
+                {page === 'Products' && (
+                  <>
+                    <label>Item category<SearchSelect request={request} name="category">{Object.entries(itemCategories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</SearchSelect></label>
+                    <label>Stock unit<SearchSelect request={request} name="unit">{['pcs', 'kg', 'box', 'meter'].map((u) => <option key={u}>{u}</option>)}</SearchSelect></label>
+                    <label>Specification / description<input name="description" maxLength={500} /></label>
+                  </>
+                )}
+              </Form>
+            )}
+            <section className="panel">
+              <h3>{page} <span className="count">{data[page.toLowerCase()]?.total || 0}</span></h3>
+              <div className="tablewrap">
+                <table>
+                  <thead><tr>{(page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']).map((h) => <th key={h}>{h}</th>)}</tr></thead>
+                  <tbody>{(data[page.toLowerCase()]?.items || []).map((x) => <tr key={x._id}>{(page === 'Products' ? [x.name, x.sku, itemCategories[x.category] || 'Unclassified', x.description, x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive'] : page === 'Warehouses' ? [x.name, x.code, x.location] : [x.name, x.email, x.phone]).map((v, i) => <td key={i}>{v ?? '—'}</td>)}</tr>)}</tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+
+        {page === 'Inventory' && (
+          <>
+            {canEdit && <Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>}
+            <section className="panel"><h3>Stock balances</h3><div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity <= x.productId?.reorderPoint ? 'danger' : ''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div></section>
+          </>
+        )}
+
+        {page === 'Transfers' && (
+          <>
+            {canEdit && <Form title="Transfer between warehouses" onSubmit={transfer}><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect request={request} required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect request={request} required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity" /></label></Form>}
+            <section className="panel"><h3>How transfers work</h3><p className="muted">Both warehouse balances and audit ledger entries are updated in a single database transaction.</p></section>
+          </>
+        )}
+
+        {page === 'Receiving' && (
+          <>
+            <section className="panel"><h3>Goods receiving</h3><p className="muted">Receive purchase order lines partially or fully.</p></section>
+            {orders.filter((po) => ['ordered', 'partial'].includes(po.status)).map((po) => <ReceivingForm key={po._id} po={po} products={products} busy={busy} submit={submit} />)}
+          </>
+        )}
+
+        {page === 'Purchase Orders' && (
+          <>
+            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect request={request} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
+            <section className="panel"><h3>Purchase orders</h3><div className="tablewrap"><table><thead><tr><th>Order</th><th>Status</th><th>Items</th><th>Value</th><th>Created</th><th>Action</th></tr></thead><tbody>{orders.map((po) => <tr key={po._id}><td className="mono">{po._id.slice(-8).toUpperCase()}</td><td><span className="pill">{po.status}</span></td><td>{po.lines.length}</td><td>{money(po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0))}</td><td>{date(po.createdAt)}</td><td>{canEdit && po.status === 'draft' ? <button className="small" onClick={() => submit('/purchase-orders/' + po._id + '/status', { status: 'ordered' }, 'PATCH')}>Submit order</button> : canEdit && ['ordered', 'partial'].includes(po.status) ? <button className="small" onClick={() => receive(po)}>Receive remaining</button> : '—'}</td></tr>)}</tbody></table></div></section>
+          </>
+        )}
+
+        {page === 'Company' && (
+          <section className="panel"><h3>Company identity</h3><p><b>{data.company?.company?.name}</b></p><p className="muted">{data.company?.company?.address}</p><p>Joining code: <strong className="mono">{['owner', 'admin'].includes(user.role) ? data.company?.company?.companyCode : 'Available from your company owner'}</strong></p></section>
+        )}
+
+        {page === 'Settings' && ownerAdmin && (
+          <section className="panel"><h3>Employee creation permissions</h3><div className="tablewrap"><table><thead><tr><th>Employee</th><th>Role</th><th>Create product / item</th><th>Create supplier</th></tr></thead><tbody>{(data.team?.items || []).map((u) => <tr key={u._id}><td>{u.name}</td><td>{u.role}</td>{['canCreateProduct', 'canCreateSupplier'].map((k) => <td key={k}><input className="permission-switch" type="checkbox" checked={['owner', 'admin'].includes(u.role) || u.permissions?.[k] === true} disabled={busy || ['owner', 'admin'].includes(u.role)} onChange={(e) => submit('/team/' + u._id + '/permissions', { canCreateProduct: u.permissions?.canCreateProduct === true, canCreateSupplier: u.permissions?.canCreateSupplier === true, [k]: e.target.checked }, 'PATCH')} /></td>)}</tr>)}</tbody></table></div></section>
+        )}
+
+        {page === 'Team' && (
+          <section className="panel">
+            <h3>Team permissions</h3>
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Requested role</th><th>Action</th></tr></thead>
+                <tbody>
+                  {(data.team?.items || []).map((u) => (
+                    <tr key={u._id}>
+                      <td>{u.name}</td>
+                      <td>{u.email}</td>
+                      <td>{u.role}</td>
+                      <td>{u.requestedRole || '—'}</td>
+                      <td>
+                        {['owner', 'admin'].includes(user.role) && u.role !== 'owner' ? (
+                          <SearchSelect request={request} defaultValue={u.role} onChange={async (e) => { await submit('/team/' + u._id + '/role', { role: e.target.value }, 'PATCH'); await load(); }}>
+                            {['viewer', 'admin', 'finance_manager', 'accountant', 'hr_manager', 'hr_executive', 'quality_manager', 'qc_inspector', 'production_user', 'store_user'].map((r) => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
+                          </SearchSelect>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} />}
+        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={request} />}
+        {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={request} />}
+        {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={request} />}
+        {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError} />}
+        {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={request} />}
+        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} />}
+        {page === 'Movements' && (
+          <section className="panel"><h3>Inventory audit ledger</h3><div className="tablewrap"><table><thead><tr><th>Date</th><th>Product</th><th>Warehouse</th><th>Type</th><th>Change</th><th>Balance</th><th>Reference</th></tr></thead><tbody>{movements.map((m) => <tr key={m._id}><td>{date(m.createdAt)}</td><td>{m.productId?.name}</td><td>{m.warehouseId?.name}</td><td>{m.type.replaceAll('_', ' ')}</td><td className={m.delta < 0 ? 'danger' : 'positive'}>{m.delta > 0 ? '+' : ''}{m.delta}</td><td>{m.balance}</td><td>{m.reference}</td></tr>)}</tbody></table></div></section>
+        )}
+
+        <footer>StockPilot Manufacturing ERP · Tally Accounting, HR &amp; Payroll, Production &amp; Inventory</footer>
+      </main>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} modules={visibleModules} onSelect={openModule} />
+    </div>
+  );
 }
 
-function ReceivingForm({po,products,busy,submit}){
- const remaining=po.lines.filter(l=>l.received<l.quantity);
- const [quantities,setQuantities]=useState({});
- async function receive(e){e.preventDefault();const lines=remaining.map(l=>({productId:String(l.productId?._id||l.productId),quantity:Number(quantities[String(l.productId?._id||l.productId)]||0)})).filter(l=>l.quantity>0);if(!lines.length)return;
- if(!window.confirm('Confirm receipt of these quantities into inventory?'))return;
- if(await submit('/purchase-orders/'+po._id+'/receive',{lines}))setQuantities({});
- }
- return <form className="panel form" onSubmit={receive}><h3>PO {po._id.slice(-8).toUpperCase()} · {po.status}</h3><div className="form-grid">{remaining.map(l=>{const key=String(l.productId?._id||l.productId);const max=l.quantity-l.received;return <label key={key}>{products.find(p=>p._id===key)?.name||key} · Remaining {max}<input type="number" min="0" max={max} step="1" value={quantities[key]??''} placeholder="Quantity to receive" onChange={e=>setQuantities(q=>({...q,[key]:e.target.value}))}/></label>})}</div><button className="primary" disabled={busy}>Confirm goods receipt</button></form>
-}
-createRoot(document.getElementById('root')).render(<App/>);
-
-function JobWorkPage({page,data,user,busy,submit,request,setError}){
- const jobs=data['jobworkorders/fulfillment']?.items||data.jobworkorders?.items||[],movements=data.jobworkmovements?.items||[],customers=data.customers?.items||[],products=data.products?.items||[];
- const canCreate=['owner','admin'].includes(user.role),canMove=['owner','admin','store_user'].includes(user.role);
- const [balances,setBalances]=useState({});
- async function create(e){e.preventDefault();const f=e.currentTarget,d=Object.fromEntries(new FormData(f));if(page==='Job Work Orders'){d.orderedQuantity=Number(d.orderedQuantity);if(await submit('/jobworkorders',d))f.reset()}else{d.quantity=Number(d.quantity);d.direction=page==='Material Inwards'?'inward':'outward';if(await submit('/jobworkmovements',d))f.reset()}}
- async function balance(id){try{const b=await request('/jobworkorders/'+id+'/balance');setBalances(p=>({...p,[id]:b}))}catch(e){setError(e.message)}}
- return <><section className="panel"><h3>{page}</h3><p className="muted">Customer-owned material custody. Inwards and outwards do not change purchased inventory. Outward requires approved final QC production.</p></section>
- {((page==='Job Work Orders'&&canCreate)||(page!=='Job Work Orders'&&canMove))&&<form className="panel form" onSubmit={create}><h3>{page==='Job Work Orders'?'Create customer job work order':page==='Material Inwards'?'Receive customer material':'Return processed material'}</h3><div className="form-grid">
- {page==='Job Work Orders'?<><label>Customer<SearchSelect required name="customerId"><option value="">Select customer</option>{customers.map(x=><option key={x._id} value={x._id}>{x.name}</option>)}</SearchSelect></label><label>Product<SearchSelect required name="productId"><option value="">Select product</option>{products.map(x=><option key={x._id} value={x._id}>{x.name}</option>)}</SearchSelect></label><label>Customer job work order number<input name="orderNumber" required/></label><label>Ordered quantity<input name="orderedQuantity" type="number" min="1" required/></label><label>Process description<input name="processDescription" placeholder="CNC turning / grinding / coating"/></label><label>Notes<input name="notes"/></label></>:<><label>Job work order<SearchSelect required name="jobWorkOrderId"><option value="">Select order</option>{jobs.map(x=><option key={x._id} value={x._id}>{x.orderNumber} · {x.orderedQuantity} pcs</option>)}</SearchSelect></label><label>{page==='Material Inwards'?'Customer delivery challan':'Return delivery challan'}<input name="documentNumber" required/></label><label>Quantity<input type="number" min="1" required name="quantity"/></label><label>Notes<input name="notes" placeholder="Material condition, vehicle, packaging"/></label></>}
- </div><button className="primary" disabled={busy}><Plus size={16}/> Save {page==='Job Work Orders'?'order':'movement'}</button></form>}
- <section className="panel"><h3>{page==='Job Work Orders'?'Job work orders':'Customer material custody ledger'}</h3><div className="tablewrap"><table><thead><tr>{(page==='Job Work Orders'?['Order','Customer','Product','Ordered','Status','Balance']:['Challan','Order','Direction','Qty','Date']).map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{page==='Job Work Orders'?jobs.map(x=><tr key={x._id}><td>{x.orderNumber}</td><td>{customers.find(c=>c._id===x.customerId)?.name||'—'}</td><td>{products.find(p=>p._id===x.productId)?.name||'—'}</td><td>{x.orderedQuantity}</td><td>{x.status}<small style={{display:'block'}}>Sent: {x.sentQuantity||0} / {x.orderedQuantity}</small></td><td><button className="small" type="button" onClick={()=>balance(x._id)}>Check custody</button>{balances[x._id]&&<small style={{display:'block'}}>In: {balances[x._id].inward} · Out: {balances[x._id].outward} · On site: {balances[x._id].balance}</small>}</td></tr>):movements.filter(x=>x.direction===(page==='Material Inwards'?'inward':'outward')).map(x=><tr key={x._id}><td>{x.documentNumber}</td><td>{jobs.find(j=>j._id===x.jobWorkOrderId)?.orderNumber||'—'}</td><td>{x.direction}</td><td>{x.quantity}</td><td>{date(x.createdAt)}</td></tr>)}</tbody></table></div></section></>
-}
-function SerialInspectionPage({data,user,busy,submit}){
- const batches=data.productionbatches?.items||[];const templates=data.qctemplates?.items||[];const routings=data.processroutings?.items||[];
- const [templateId,setTemplateId]=useState(''),[setupStepId,setSetupStepId]=useState('');
- const [batchId,setBatchId]=useState(''),[type,setType]=useState('final'),[report,setReport]=useState(''),[shift,setShift]=useState('Day'),[revision,setRevision]=useState('');
- const [specs,setSpecs]=useState([{parameterName:'Diameter',nominal:'',lowerTolerance:'',upperTolerance:'',instrument:'DMM'}]);
- const [serials,setSerials]=useState([{serialNumber:'',disposition:'ok',values:['']}]);
- const [message,setMessage]=useState('');
- const [viewReport,setViewReport]=useState(null);
- const [population,setPopulation]=useState(''),[accepted,setAccepted]=useState(''),[rejected,setRejected]=useState('0'),[rework,setRework]=useState('0');
- const selectedBatch=batches.find(b=>b._id===batchId);const routing=routings.find(r=>r._id===selectedBatch?.routingId);const applicable=templates.filter(t=>t.productId===selectedBatch?.productId&&t.inspectionType===type&&String(t.setupStepId||'')===String(setupStepId||''));
- const applyTemplate=(id)=>{setTemplateId(id);const t=templates.find(x=>x._id===id);if(t){setSpecs(t.parameters.map(p=>({parameterName:p.parameterName,nominal:String(p.nominal),lowerTolerance:String(p.lowerTolerance),upperTolerance:String(p.upperTolerance),instrument:p.instrument})));setSerials(a=>a.map(s=>({...s,values:t.parameters.map(()=>'')})))}};
- const canCreate=['owner','admin','quality_manager','qc_inspector'].includes(user.role);
- const setSpec=(i,k,v)=>setSpecs(a=>a.map((s,j)=>j===i?{...s,[k]:v}:s));
- const addSpec=()=>{if(specs.length>=30)return;setSpecs(a=>[...a,{parameterName:'',nominal:'',lowerTolerance:'',upperTolerance:'',instrument:''}]);setSerials(a=>a.map(s=>({...s,values:[...s.values,'']})))};
- const addSerials=n=>{if(serials.length+n>300)return;setSerials(a=>[...a,...Array.from({length:n},()=>({serialNumber:'',disposition:'ok',values:specs.map(()=>'')}))])};
- const setSerial=(i,k,v,j)=>setSerials(a=>a.map((s,index)=>index!==i?s:k==='value'?{...s,values:s.values.map((x,z)=>z===j?v:x)}:{...s,[k]:v}));
- async function save(e){e.preventDefault();setMessage('');if(!batchId||!report.trim()){setMessage('Select batch and enter report number');return}
- const body={batchId,setupStepId:setupStepId||undefined,qcTemplateId:templateId||undefined,inspectionType:type,reportNumber:report,shift,drawingRevision:revision,populationQuantity:Number(population||selectedBatch?.plannedQuantity||0),okQuantity:Number(accepted),rejectedQuantity:Number(rejected),reworkQuantity:Number(rework),serialInspections:serials.map(s=>({serialNumber:s.serialNumber.trim(),disposition:s.disposition,measurements:specs.map((p,j)=>({parameterName:p.parameterName,nominal:p.nominal===''?undefined:Number(p.nominal),lowerTolerance:Number(p.lowerTolerance),upperTolerance:Number(p.upperTolerance),instrument:p.instrument,actualValue:Number(s.values[j])}))}))};
- if(!accepted.trim()||Number(accepted)+Number(rejected)+Number(rework)!==Number(population||selectedBatch?.plannedQuantity||0)){setMessage('Enter total OK, rejected and rework quantities summing to the inspected population');return}
- if(specs.some(p=>!p.parameterName||p.lowerTolerance===''||p.upperTolerance==='')||serials.some(s=>!s.serialNumber||s.values.some(v=>v===''))){setMessage('Fill every serial, parameter tolerance and actual measurement');return}
- if(await submit('/inspections/serial-bulk',body)){setMessage('Saved inspection report successfully');setSerials([{serialNumber:'',disposition:'ok',values:specs.map(()=>'')}])}}
- const inspections=data.inspections?.items||[];
- return <><section className="panel"><h3>Multi-serial inspection reports</h3><p className="muted">Based on the supplied final inspection sheet: drawing/revision, work order, shift, parameter tolerances, instruments, serial numbers, actual observations, dispositions and QC approval. Use the same template for incoming, in-process and final inspections.</p></section>
- {canCreate&&<form className="panel form" onSubmit={save}><h3>New inspection report</h3><div className="form-grid"><label>Production batch<SearchSelect required value={batchId} onChange={e=>{setBatchId(e.target.value);setTemplateId('');setSetupStepId('')}}><option value="">Select batch</option>{batches.map(b=><option key={b._id} value={b._id}>{b.batchNumber}</option>)}</SearchSelect></label><label>Inspection stage<SearchSelect value={type} onChange={e=>{setType(e.target.value);setTemplateId('');setSetupStepId('')}}><option value="incoming">Incoming</option><option value="in_process">In-process</option><option value="final">Final</option></SearchSelect></label><label>Report number<input required value={report} onChange={e=>setReport(e.target.value)}/></label><label>Shift<SearchSelect value={shift} onChange={e=>setShift(e.target.value)}><option>Day</option><option>Night</option><option>A</option><option>B</option><option>C</option></SearchSelect></label><label>Drawing revision<input value={revision} onChange={e=>setRevision(e.target.value)}/></label></div>
- <div className="form-grid"><label>Setup (for in-process QC)<SearchSelect value={setupStepId} onChange={e=>{setSetupStepId(e.target.value);setTemplateId('')}}><option value="">No setup / General QC</option>{routing?.steps.map(st=><option key={st._id} value={st._id}>{st.name}</option>)}</SearchSelect></label><label>Saved QC specification<SearchSelect value={templateId} onChange={e=>applyTemplate(e.target.value)}><option value="">Manual / choose template</option>{applicable.map(t=><option key={t._id} value={t._id}>Revision {t.revision} · {t.parameters.length} parameters</option>)}</SearchSelect></label></div><h3>Inspection parameters / drawing limits</h3><div className="tablewrap"><table><thead><tr><th>Parameter</th><th>Nominal</th><th>Lower limit</th><th>Upper limit</th><th>Instrument</th><th></th></tr></thead><tbody>{specs.map((p,i)=><tr key={i}>{['parameterName','nominal','lowerTolerance','upperTolerance','instrument'].map(k=><td key={k}><input style={{minWidth:95,width:135}} type={['nominal','lowerTolerance','upperTolerance'].includes(k)?'number':'text'} step="any" value={p[k]} disabled={!!templateId} onChange={e=>setSpec(i,k,e.target.value)}/></td>)}<td><button type="button" className="small" disabled={specs.length===1||!!templateId} onClick={()=>{setSpecs(a=>a.filter((_,j)=>j!==i));setSerials(a=>a.map(s=>({...s,values:s.values.filter((_,j)=>j!==i)})))}}>Remove</button></td></tr>)}</tbody></table></div>{!templateId&&<button type="button" className="small" onClick={addSpec}>+ Parameter</button>}
- <h3>Batch-level QC disposition (separate from sample)</h3><div className="form-grid"><label>Total batch population<input type="number" min="1" value={population} placeholder={String(selectedBatch?.plannedQuantity||'')} onChange={e=>setPopulation(e.target.value)}/></label><label>Total OK / accepted<input type="number" min="0" value={accepted} onChange={e=>setAccepted(e.target.value)}/></label><label>Total rejected<input type="number" min="0" value={rejected} onChange={e=>setRejected(e.target.value)}/></label><label>Total rework<input type="number" min="0" value={rework} onChange={e=>setRework(e.target.value)}/></label></div><p className="muted">Serial rows are inspected samples. Batch totals must be justified by the approved sampling plan; QC approval releases the accepted batch quantity, capped by recorded production.</p><h3>Serial-wise measurements</h3><p className="muted">Add 20 or 30 serials at once; every row has all parameter measurements and its own OK / Reject / Rework disposition.</p><div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" className="small" onClick={()=>addSerials(1)}>+ 1 serial</button><button type="button" className="small" onClick={()=>addSerials(20)}>+ 20 serials</button><button type="button" className="small" onClick={()=>addSerials(30)}>+ 30 serials</button></div>
- <div className="serial-grid"><table><thead><tr><th>Sr.</th><th>Serial number</th>{specs.map((p,i)=><th key={i}>{p.parameterName||`Parameter ${i+1}`}</th>)}<th>Disposition</th><th></th></tr></thead><tbody>{serials.map((s,i)=><tr key={i}><td>{i+1}</td><td><input required value={s.serialNumber} onChange={e=>setSerial(i,'serialNumber',e.target.value)}/></td>{specs.map((p,j)=><td key={j}><input required type="number" step="any" value={s.values[j]||''} onChange={e=>setSerial(i,'value',e.target.value,j)}/></td>)}<td><SearchSelect value={s.disposition} onChange={e=>setSerial(i,'disposition',e.target.value)}><option value="ok">OK</option><option value="rework">Rework</option><option value="reject">Reject</option></SearchSelect></td><td><button type="button" className="small" disabled={serials.length===1} onClick={()=>setSerials(a=>a.filter((_,j)=>j!==i))}>×</button></td></tr>)}</tbody></table></div>
- <p className="muted">Rows: {serials.length} · OK: {serials.filter(s=>s.disposition==='ok').length} · Reject: {serials.filter(s=>s.disposition==='reject').length} · Rework: {serials.filter(s=>s.disposition==='rework').length}</p>{message&&<p>{message}</p>}<button className="primary" disabled={busy}>Save serial inspection report</button></form>}
- <section className="panel"><h3>Saved inspection reports</h3><div className="tablewrap"><table><thead><tr><th>Report</th><th>Stage</th><th>Serials</th><th>OK / Reject / Rework</th><th>Result</th><th>Approval</th></tr></thead><tbody>{inspections.map(x=><tr key={x._id}><td>{x.reportNumber||x._id.slice(-8)}</td><td>{x.inspectionType}</td><td>{x.serialInspections?.length||x.inspectedQuantity}</td><td>{x.okQuantity} / {x.rejectedQuantity} / {x.reworkQuantity}</td><td>{x.overallResult}</td><td><button className="small" type="button" onClick={()=>setViewReport(x)}>View report</button> {x.approvedAt?'Approved':(['owner','admin','quality_manager'].includes(user.role)?<button className="small" type="button" onClick={()=>submit('/inspections/'+x._id+'/approve',{})}>Approve</button>:'Pending')}</td></tr>)}</tbody></table></div></section>{viewReport&&<section className="panel"><div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><h3>Inspection report · {viewReport.reportNumber||viewReport._id}</h3><button type="button" className="small" onClick={()=>setViewReport(null)}>Close</button></div><p>Stage: {viewReport.inspectionType} · Sample: {viewReport.inspectedQuantity} · Batch population: {viewReport.populationQuantity} · OK: {viewReport.okQuantity} · Reject: {viewReport.rejectedQuantity} · Rework: {viewReport.reworkQuantity} · {viewReport.approvedAt?'Approved':'Pending approval'}</p><div className="tablewrap"><table><thead><tr><th>Serial</th><th>Parameter</th><th>Nominal</th><th>Lower</th><th>Upper</th><th>Actual</th><th>Instrument</th><th>Unit</th><th>Result</th></tr></thead><tbody>{(viewReport.serialInspections||[]).flatMap(serial=>serial.measurements.map((m,i)=><tr key={serial.serialNumber+'-'+i}><td>{serial.serialNumber}</td><td>{m.parameterName}</td><td>{m.nominal??'—'}</td><td>{m.lowerTolerance}</td><td>{m.upperTolerance}</td><td>{m.actualValue}</td><td>{m.instrument||'—'}</td><td>{viewReport.qcTemplateSnapshot?.parameters?.[i]?.unit||'mm'}</td><td>{m.result} / {serial.disposition}</td></tr>))}{!(viewReport.serialInspections||[]).length&&(viewReport.measurements||[]).map((m,i)=><tr key={i}><td>Sample</td><td>{m.parameterName}</td><td>—</td><td>{m.lowerTolerance}</td><td>{m.upperTolerance}</td><td>{m.actualValue}</td><td>—</td><td>—</td><td>{m.result}</td></tr>)}</tbody></table></div></section>}</>
-}
-
-function ProductMasterPage({data,user,busy,submit}){
- const products=data.products?.items||[],machines=data.machines?.items||[],routings=data.processroutings?.items||[],templates=data.qctemplates?.items||[];
- const [productId,setProductId]=useState(''),[revision,setRevision]=useState('A'),[steps,setSteps]=useState([{name:'CNC Machining',operationType:'machining',machineId:''},{name:'VDM / Deburring',operationType:'vdm',machineId:''},{name:'Final QC',operationType:'qc',machineId:''}]);
- const [stage,setStage]=useState('final'),[stepId,setStepId]=useState(''),[qcRevision,setQcRevision]=useState('A'),[params,setParams]=useState([{parameterName:'Diameter',nominal:'20',lowerTolerance:'19.95',upperTolerance:'20.05',instrument:'Vernier',unit:'mm'}]);
- const canRoute=['owner','admin','production_user'].includes(user.role),canQC=['owner','admin','quality_manager'].includes(user.role);
- const chosenRoutings=routings.filter(x=>x.productId===productId);
- const update=(setter,i,k,v)=>setter(a=>a.map((x,j)=>j===i?{...x,[k]:v}:x));
- async function saveRouting(e){e.preventDefault();await submit('/processroutings',{productId,revision,steps:steps.map(s=>({...s,machineId:s.machineId||null}))})}
- async function saveQC(e){e.preventDefault();await submit('/qctemplates',{productId,inspectionType:stage,setupStepId:stage==='in_process'&&stepId?stepId:null,revision:qcRevision,parameters:params.map(p=>({...p,nominal:Number(p.nominal),lowerTolerance:Number(p.lowerTolerance),upperTolerance:Number(p.upperTolerance)}))})}
- return <><section className="panel"><h3>Product Master · Routings & QC specifications</h3><p className="muted">Define product setups and inspection limits once. Use new revisions for changes; existing batches keep their original routing and specifications.</p><label>Choose product<SearchSelect value={productId} onChange={e=>{setProductId(e.target.value);setStepId('')}}><option value="">Select product</option>{products.map(p=><option key={p._id} value={p._id}>{p.sku} · {p.name}</option>)}</SearchSelect></label></section>
- {productId&&<>{canRoute&&<form className="panel form" onSubmit={saveRouting}><h3>New routing revision</h3><label>Routing revision<input required value={revision} onChange={e=>setRevision(e.target.value)}/></label><div className="tablewrap"><table><thead><tr><th>#</th><th>Setup</th><th>Type</th><th>Machine (optional)</th><th></th></tr></thead><tbody>{steps.map((st,i)=><tr key={i}><td>{i+1}</td><td><input required value={st.name} onChange={e=>update(setSteps,i,'name',e.target.value)}/></td><td><SearchSelect value={st.operationType} onChange={e=>update(setSteps,i,'operationType',e.target.value)}>{['machining','vdm','qc','other'].map(t=><option key={t}>{t}</option>)}</SearchSelect></td><td><SearchSelect value={st.machineId} onChange={e=>update(setSteps,i,'machineId',e.target.value)}><option value="">Manual / unassigned</option>{machines.map(m=><option key={m._id} value={m._id}>{m.name}</option>)}</SearchSelect></td><td><button className="small" type="button" disabled={steps.length===1} onClick={()=>setSteps(a=>a.filter((_,j)=>i!==j))}>Remove</button></td></tr>)}</tbody></table></div><button type="button" className="small" onClick={()=>setSteps(a=>[...a,{name:'',operationType:'machining',machineId:''}])}>+ Setup</button> <button className="primary" disabled={busy}>Save routing</button></form>}
- <section className="panel"><h3>Saved routings</h3>{chosenRoutings.map(r=><p key={r._id}><b>Revision {r.revision}</b> · {r.steps.map(s=>s.name).join(' → ')} {r.locked?'(in use; immutable)':''}</p>)}{!chosenRoutings.length&&<p className="muted">No routings yet.</p>}</section>
- {canQC&&<form className="panel form" onSubmit={saveQC}><h3>New QC specification template</h3><div className="form-grid"><label>Inspection stage<SearchSelect value={stage} onChange={e=>setStage(e.target.value)}><option value="incoming">Incoming</option><option value="in_process">In-process</option><option value="final">Final</option></SearchSelect></label><label>Setup (optional)<SearchSelect disabled={stage!=='in_process'} value={stepId} onChange={e=>setStepId(e.target.value)}><option value="">General</option>{chosenRoutings.flatMap(r=>r.steps.map(st=><option key={st._id} value={st._id}>{r.revision} · {st.name}</option>))}</SearchSelect></label><label>Template revision<input value={qcRevision} onChange={e=>setQcRevision(e.target.value)} required/></label></div><div className="tablewrap"><table><thead><tr>{['Parameter','Nominal','Lower','Upper','Instrument','Unit',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{params.map((p,i)=><tr key={i}>{['parameterName','nominal','lowerTolerance','upperTolerance','instrument','unit'].map(k=><td key={k}><input required style={{minWidth:90}} type={['nominal','lowerTolerance','upperTolerance'].includes(k)?'number':'text'} step="any" value={p[k]} onChange={e=>update(setParams,i,k,e.target.value)}/></td>)}<td><button className="small" type="button" disabled={params.length===1} onClick={()=>setParams(a=>a.filter((_,j)=>i!==j))}>×</button></td></tr>)}</tbody></table></div><button className="small" type="button" onClick={()=>setParams(a=>[...a,{parameterName:'',nominal:'',lowerTolerance:'',upperTolerance:'',instrument:'',unit:'mm'}])}>+ Parameter</button> <button className="primary" disabled={busy}>Save QC template</button></form>}
- <section className="panel"><h3>Saved QC templates</h3>{templates.filter(t=>t.productId===productId).map(t=><p key={t._id}><b>{t.inspectionType} · Revision {t.revision}</b> · {t.parameters.map(p=>`${p.parameterName} (${p.lowerTolerance}–${p.upperTolerance})`).join(', ')}</p>)}</section></>}
- </>;
-}
-function SetupOperationsPage({data,user,busy,submit,request}){
- const batches=(data.productionbatches?.items||[]).filter(b=>b.routingId),routings=data.processroutings?.items||[],records=data.productionrecords?.items||[];
- const [batchId,setBatchId]=useState(''),[summary,setSummary]=useState(null),[quantity,setQuantity]=useState({});
- const readiness=(data['dispatch-readiness']?.items||[]).find(x=>x.batchId===batchId);
- const batch=batches.find(b=>b._id===batchId),routing=routings.find(r=>r._id===batch?.routingId);
- async function refresh(id=batchId){if(!id)return;try{setSummary(await request(`/setupexecutions/${id}/summary`))}catch(e){setSummary({error:e.message})}}
- const canTransfer=['owner','admin','production_user'].includes(user.role);
- return <><section className="panel"><h3>Setup-wise production & partial transfers</h3><p className="muted">Each setup processes received parts. Only its untransferred OK parts can move to the next setup. Reject and rework stay at their original operation.</p><label>Production batch<SearchSelect value={batchId} onChange={e=>{setBatchId(e.target.value);setSummary(null)}}><option value="">Select routed batch</option>{batches.map(b=><option key={b._id} value={b._id}>{b.batchNumber}</option>)}</SearchSelect></label><button type="button" className="small" onClick={()=>refresh()}>Load / refresh setup quantities</button></section>
- {summary?.error&&<section className="panel error">{summary.error}</section>}
- {summary?.steps?.map((st,i)=>{const detail=routing?.steps.find(s=>s._id===st.setupStepId);return <section className="panel" key={st._id}><h3>Setup {i+1} · {detail?.name||'Operation'}</h3>{i===summary.steps.length-1&&<p className="muted"><strong>Ready to dispatch: {readiness?.readyToDispatch??0} pcs</strong> · QC-approved: {readiness?.approved??0} · Already dispatched: {readiness?.dispatched??0}</p>}<div className="metrics" style={{marginBottom:12}}>{[['Received',st.receivedQuantity],['Processed',st.processed],['OK',st.ok],['Rejected',st.rejected],['Rework',st.rework],['Transferred',st.transferredQuantity],['Waiting',st.waiting],['Ready to transfer',st.transferable]].map(([k,v])=><div key={k} style={{padding:8,background:'#f3f6fc',borderRadius:8}}><small>{k}</small><b style={{display:'block'}}>{v}</b></div>)}</div>{canTransfer&&st.rework>0&&<button type="button" className="small" onClick={async()=>{const recoveredOk=window.prompt('Rework recovered as OK (pieces)','0');if(recoveredOk===null)return;const rejected=window.prompt('Rework rejected (pieces)','0');if(rejected===null)return;const notes=window.prompt('Rework notes','Reworked and inspected');if(notes===null)return;if(await submit('/setupreworks',{batchId,setupStepId:st.setupStepId,recoveredOk:Number(recoveredOk),rejected:Number(rejected),notes})){await refresh()}}}>Resolve setup rework</button>}{canTransfer&&i<summary.steps.length-1&&<div style={{display:'flex',gap:10,alignItems:'end',flexWrap:'wrap'}}><label>Transfer OK to next setup<input type="number" min="1" max={st.transferable} value={quantity[st.setupStepId]||''} onChange={e=>setQuantity(q=>({...q,[st.setupStepId]:e.target.value}))}/></label><button className="primary" disabled={busy||st.transferable<1} onClick={async()=>{if(await submit('/setuptransfers',{batchId,fromSetupStepId:st.setupStepId,quantity:Number(quantity[st.setupStepId])})){setQuantity(q=>({...q,[st.setupStepId]:''}));await refresh()}}}>Partial transfer →</button></div>}{i===summary.steps.length-1&&<p className="muted">Final setup OK = final accepted production. Complete final QC approval before dispatch.</p>}</section>})}
- {batchId&&!summary&&<p className="muted">Click Load / refresh to view this batch's setup ledger.</p>}
- </>;
-}
-
-function ToolroomPage({data,user,busy,submit}){
- const items=data.toolitems?.items||[],balances=data.toolbalances?.items||[],moves=data.toolmovements?.items||[],regrinds=data.toolregrinds?.items||[];
- const machines=data.machines?.items||[],operators=data.operators?.items||[],suppliers=data.suppliers?.items||[];
-
- const canEdit=['owner','admin','store_user'].includes(user.role),canIssue=canEdit||user.role==='production_user';
- const [tab,setTab]=useState('stock');
- const name=id=>items.find(t=>t._id===String(id))?.name||String(id||'—');
- const save=path=>async e=>{e.preventDefault();const form=e.currentTarget,d=Object.fromEntries(new FormData(form));for(const k of ['quantity','sentQuantity','diameter'])if(d[k]!=='')d[k]=Number(d[k]);else delete d[k];for(const k of ['machineId','operatorId','supplierId'])if(!d[k])delete d[k];if(await submit(path,d))form.reset()};
- const selector=(key,label,arr,getName)=> <label>{label}<SearchSelect name={key} required><option value="">Select {label.toLowerCase()}</option>{arr.map(x=><option key={x._id} value={x._id}>{getName(x)}</option>)}</SearchSelect></label>;
- return <><section className="panel"><div className="section-heading"><div><span className="eyebrow">TOOLROOM CONTROL</span><h3>Tools & Tackles</h3><p className="muted">Trace purchases, machine issues, worn returns, regrinding and conversions. Customer material remains separate.</p></div></div><div className="tool-tabs">{[['stock','Stock & tools'],['issue','Issue / return'],['regrind','Regrinding'],['history','History']].map(([key,title])=><button key={key} className={tab===key?'active':''} onClick={()=>setTab(key)}>{title}</button>)}</div></section>
- {tab==='stock'&&<>{canEdit&&<form className="panel form" onSubmit={save('/toolitems')}><h3>Register tool / insert / special tool</h3><div className="form-grid"><label>Internal tool code<input required name="code" placeholder="TL-EM-001"/></label><label>Tool name<input required name="name" placeholder="Carbide endmill 10mm"/></label><label>Category<SearchSelect name="category">{['insert','endmill','drill','chamfer','special','other'].map(x=><option key={x} value={x}>{x}</option>)}</SearchSelect></label><label>Manufacturer<input name="manufacturer" placeholder="Sandvik / Kennametal / Seco"/></label><label>Manufacturer part code<input name="manufacturerCode" placeholder="e.g. CNMG 120408-PM"/></label><label>Grade / coating<input name="grade"/></label><label>Diameter (mm)<input name="diameter" type="number" min="0" step="any"/></label><label>Stock unit<SearchSelect name="unit"><option value="pcs">Pieces</option><option value="edges">Cutting edges</option></SearchSelect></label></div><button className="primary" disabled={busy}><Plus size={16}/> Add tool master</button></form>}
- <section className="panel"><h3>Tool availability</h3><div className="tablewrap"><table><thead><tr><th>Tool / code</th><th>Available</th><th>Issued</th><th>Worn</th><th>At regrinder</th><th>Scrapped</th></tr></thead><tbody>{balances.map(b=><tr key={b._id}><td><strong>{b.toolId?.name||name(b.toolId)}</strong><small style={{display:'block'}}>{b.toolId?.code}</small></td>{['available','issued','worn','atRegrinder','scrapped'].map(k=><td key={k}>{b[k]||0}</td>)}</tr>)}</tbody></table></div>{!balances.length&&<p className="muted">Register your first tool to start the toolroom ledger.</p>}</section></>}
- {tab==='issue'&&canIssue&&<form className="panel form" onSubmit={save('/toolmovements')}><h3>Purchase / issue / return / scrap</h3><div className="form-grid">{selector('toolId','Tool',items,x=>`${x.code} · ${x.name}`)}<label>Transaction<SearchSelect name="type"><option value="purchase">Purchase / stock received</option><option value="issue">Issue to machine/operator</option><option value="return_usable">Return unused/usable</option><option value="return_worn">Return worn for regrinding</option><option value="scrap">Scrap worn tool</option></SearchSelect></label><label>Quantity<input type="number" min="1" required name="quantity"/></label><label>Machine<SearchSelect name="machineId"><option value="">Select when issuing/returning</option>{machines.map(x=><option value={x._id} key={x._id}>{x.code} · {x.name}</option>)}</SearchSelect></label><label>Operator<SearchSelect name="operatorId"><option value="">Select when issuing/returning</option>{operators.map(x=><option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Shift<SearchSelect name="shift"><option value="">Select shift</option>{['Day','Night','A','B','C'].map(x=><option key={x}>{x}</option>)}</SearchSelect></label><label>Reference / bill<input name="reference"/></label><label>Notes<input name="notes"/></label></div><button className="primary" disabled={busy}>Record tool movement</button></form>}
- {tab==='regrind'&&<>{canEdit&&<form className="panel form" onSubmit={save('/toolregrinds')}><h3>Send collected worn tools for regrinding</h3><p className="muted">Only worn tools can be sent. Recovered, converted and rejected quantities are entered later, after vendor inspection.</p><div className="form-grid">{selector('toolId','Tool',items.filter(x=>['endmill','drill','chamfer','special'].includes(x.category)),x=>`${x.code} · ${x.name}`)}<label>Regrind batch reference<input name="reference" required placeholder="RG-2026-001"/></label><label>Send quantity<input type="number" name="sentQuantity" min="1" required/></label><label>Vendor<SearchSelect name="supplierId"><option value="">Not assigned</option>{suppliers.map(x=><option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Notes<input name="notes"/></label></div><button className="primary" disabled={busy}>Send to regrinder</button></form>}
- <section className="panel"><h3>Regrind batches</h3><div className="tablewrap"><table><thead><tr><th>Batch</th><th>Tool</th><th>Sent</th><th>Recovered</th><th>Converted</th><th>Scrapped</th><th>Status</th><th>Action</th></tr></thead><tbody>{regrinds.map(r=><tr key={r._id}><td>{r.reference}</td><td>{name(r.toolId)}</td><td>{r.sentQuantity}</td><td>{r.receivedQuantity}</td><td>{r.convertedQuantity}</td><td>{r.scrappedQuantity}</td><td>{r.status}</td><td>{canEdit&&r.status!=='closed'&&<button className="small" onClick={async()=>{const recovered=window.prompt('Recovered as original tool (qty)','0');if(recovered===null)return;const scrapped=window.prompt('Unrecoverable / scrap (qty)','0');if(scrapped===null)return;const converted=window.prompt('Converted to another tool type (qty)','0');if(converted===null)return;const target=Number(converted)>0?window.prompt('Target tool ID from Tool Master (register a drill/chamfer first)'):'';if(Number(converted)>0&&!target)return;await submit(`/toolregrinds/${r._id}/resolve`,{recovered:Number(recovered),scrapped:Number(scrapped),converted:Number(converted),convertedToolId:target||undefined,notes:'Vendor regrind disposition'})}}>Record outcome</button>}</td></tr>)}</tbody></table></div></section></>}
- {tab==='history'&&<section className="panel"><h3>Tool custody and movement history</h3><div className="tablewrap"><table><thead><tr><th>Date</th><th>Tool</th><th>Action</th><th>Qty</th><th>Machine</th><th>Operator</th><th>Shift</th><th>Reference</th></tr></thead><tbody>{moves.map(x=><tr key={x._id}><td>{date(x.createdAt)}</td><td>{name(x.toolId)}</td><td>{x.type}</td><td>{x.quantity}</td><td>{machines.find(m=>m._id===x.machineId)?.code||'—'}</td><td>{operators.find(o=>o._id===x.operatorId)?.name||'—'}</td><td>{x.shift||'—'}</td><td>{x.reference||'—'}</td></tr>)}</tbody></table></div></section>}
- </>;
-}
-
-
-function PlanningPage({page,data,user,submit,request,busy,setError}){
- const [formVersion,setFormVersion]=useState(0);
- const planningView=page==='Procurement Planning';
- const procurementUI= <section className="panel"><h3>Order-driven procurement requirements</h3><p className="muted">Indicative shortage per order. Stock is shared and not reserved; confirm available-to-promise before buying. Customer-owned material remains separate.</p><div className="tablewrap"><table><thead><tr><th>Order</th><th>Material</th><th>Required</th><th>Available</th><th>Shortage</th></tr></thead><tbody>{(data['procurement/requirements']?.items||[]).map((r,i)=><tr key={i}><td>{r.orderNumber} ({r.orderType})</td><td>{(data.products?.items||[]).find(p=>p._id===r.productId)?.name||r.productId}</td><td>{r.required}</td><td>{r.available}</td><td>{r.shortage}</td></tr>)}</tbody></table></div></section>;
- const [selectedBom,setSelectedBom]=useState('');const [preview,setPreview]=useState(null);
- const products=data.products?.items||[],warehouses=data.warehouses?.items||[],suppliers=data.suppliers?.items||[],requisitions=(data.materialrequisitions?.items||[]).filter(r=>['pending','partial','awaiting_procurement'].includes(r.status)&&Number(r.issuedQuantity||0)<Number(r.quantity)),indents=data.materialindents?.items||[];
- const orders=[...(data.salesorders?.items||[]).map(x=>({...x,orderType:'sales'})),...(data.jobworkorders?.items||[]).map(x=>({...x,orderType:'jobwork'}))];
- const endpoints={'Material Requisitions':'materialrequisitions','Material Indents':'materialindents','Material Issues':'materialissues','Manufacturing BOM':'manufacturingboms','Work Orders':'manufacturingworkorders','Job Work Scrap':'jobworkscrap'};
- const endpoint=endpoints[page],rows=data[endpoint]?.items||[];
- if(planningView)return procurementUI;
- const choice=(items,fn=x=>x.name)=><><option value="">Select</option>{items.map(x=><option key={x._id} value={x._id}>{fn(x)}</option>)}</>;
- const field=(name,label,type='text',required=true)=><label key={name}>{label}<input name={name} type={type} required={required} min={type==='number'?0:undefined}/></label>;
- const pick=(name,label,items,fn,required=true)=><label key={name}>{label}<SearchSelect key={name==='requisitionId'?items.map(x=>x._id).join(','):name} name={name} required={required}>{choice(items,fn)}</SearchSelect></label>;
- async function create(e){e.preventDefault();const form=e.currentTarget;const d=Object.fromEntries(new FormData(form));
- for(const k of ['quantity','unitCost','cycleMinutes','quantityPerUnit','wastagePercent'])if(k in d)d[k]=Number(d[k]);
- if(page==='Material Requisitions'){if(!d.supplierId)delete d.supplierId;if(!d.requiredDate)delete d.requiredDate}
- if(page==='Material Indents'){for(const k of ['requisitionId','supplierId','warehouseId'])if(!d[k])delete d[k]}
- if(page==='Material Issues'){for(const k of ['requisitionId','machineId','operatorId'])if(!d[k])delete d[k]}
- if(page==='Work Orders'){for(const k of ['bomId','routingId','batchId','plannedStart','dueDate'])if(!d[k])delete d[k]}
- if(page==='Job Work Scrap'){if(!d.batchId)delete d.batchId}
- if(page==='Manufacturing BOM'){
-  const productId=d.materialProductId,perUnit=d.quantityPerUnit,opName=d.operationName;
-  try{d.materials=d.materialsJson?.trim()?JSON.parse(d.materialsJson):(productId?[{productId,quantityPerUnit:perUnit,wastagePercent:d.wastagePercent||0}]:[]);d.operations=d.operationsJson?.trim()?JSON.parse(d.operationsJson):[{name:opName,operationType:d.operationType,cycleMinutes:d.cycleMinutes||0,resources:[]}];}catch{setError('BOM materials/operations JSON is invalid');return;}delete d.materialsJson;delete d.operationsJson;
-  for(const k of ['materialProductId','quantityPerUnit','wastagePercent','operationName','operationType','cycleMinutes'])delete d[k];
- }
- if(await submit('/'+endpoint,d)){form.reset();setFormVersion(v=>v+1);}
- }
- async function previewBOM(){if(!selectedBom)return;try{const qty=Number(window.prompt('Order quantity for material requirements','100'));if(!Number.isInteger(qty)||qty<=0)return;setPreview(await request('/manufacturingboms/'+selectedBom+'/requirements?quantity='+qty))}catch(e){setError(e.message)}}
- return <><section className="panel"><h3>{page}</h3><p className="muted">Linked to existing StockPilot products, orders, inventory and authorization. All changes use authenticated APIs.</p></section>
- <form key={formVersion} className="panel form" onSubmit={create}><h3>Create {page}</h3><div className="form-grid">
- {page==='Material Requisitions'&&<>{field('number','Requisition number')}{field('department','Department')}{pick('productId','Requested item',products,x=>x.name+' · '+x.sku)}{field('quantity','Requested quantity','number')}{field('requiredDate','Required date','date',false)}{field('purpose','Purpose')}{pick('supplierId','Suggested supplier (optional)',suppliers,x=>x.name,false)}</>}
- {page==='Material Indents'&&<>{field('number','Indent number')}{pick('requisitionId','Against requisition (optional)',requisitions,x=>`${x.number} · ${x.quantity-(x.issuedQuantity||0)} remaining`,false)}{pick('productId','Item',products,x=>x.name+' · '+x.sku)}{field('quantity','Purchase quantity','number')}{pick('supplierId','Suggested supplier',suppliers,x=>x.name,false)}{pick('warehouseId','Warehouse',warehouses,x=>x.name,false)}</>}
- {page==='Material Issues'&&<>{field('number','Issue slip number')}{pick('requisitionId','Against requisition (optional)',requisitions,x=>`${x.number} · ${x.quantity-(x.issuedQuantity||0)} remaining`,false)}{pick('productId','Stock item',products,x=>x.name+' · '+x.sku)}{pick('warehouseId','Issuing warehouse',warehouses,x=>x.name)}{field('quantity','Issue quantity','number')}{pick('issuedTo','Issue to employee',data['employees/options']?.items||[],x=>x.name)}{field('shift','Shift','text',false)}</>}
- {page==='Manufacturing BOM'&&<>{pick('productId','Finished product',products,x=>x.name+' · '+x.sku)}{field('revision','BOM revision')}{pick('materialProductId','Material SKU (optional)',products,x=>x.name+' · '+x.sku,false)}{field('quantityPerUnit','Material per finished part','number',false)}{field('wastagePercent','Wastage %','number',false)}{field('operationName','First operation name') }<label>Operation type<SearchSelect name="operationType"><option value="machining">Machining</option><option value="manual">Manual</option><option value="qc">QC</option><option value="other">Other</option></SearchSelect></label>{field('cycleMinutes','Cycle minutes','number',false)}<label>Full materials JSON (optional; overrides single material)<textarea name="materialsJson" rows="3" placeholder='[ {"productId":"...","quantityPerUnit":2,"wastagePercent":5} ]'/></label><label>Full operations JSON (optional; overrides first operation)<textarea name="operationsJson" rows="5" placeholder='[ {"name":"CNC","operationType":"machining","cycleMinutes":3,"resources":[{"name":"Collet","kind":"collet","quantity":1}]} ]'/></label></>}
- {page==='Work Orders'&&<>{field('number','Manufacturing work order number')}<label>Order type<SearchSelect name="orderType"><option value="jobwork">Job Work</option><option value="sales">Sales</option></SearchSelect></label>{pick('orderId','Linked order',orders,x=>x.orderNumber)}{pick('productId','Finished product',products,x=>x.name+' · '+x.sku)}{field('quantity','Work order quantity','number')}{pick('bomId','BOM revision',data.manufacturingboms?.items||[],x=>x.revision,false)}{pick('routingId','Process routing',data.processroutings?.items||[],x=>x.revision,false)}{field('plannedStart','Planned start','date',false)}{field('dueDate','Due date','date',false)}</>}
- {page==='Job Work Scrap'&&<>{pick('jobWorkOrderId','Job Work Order',data.jobworkorders?.items||[],x=>x.orderNumber)}{pick('batchId','Batch (optional)',data.productionbatches?.items||[],x=>x.batchNumber,false)}{field('materialDescription','Scrap description')}{field('quantity','Scrap quantity','number')}<label>Unit<SearchSelect name="unit"><option>kg</option><option>pcs</option><option>gram</option><option>meter</option></SearchSelect></label><label>Scrap type<SearchSelect name="source"><option value="chips">Machining chips</option><option value="offcuts">Offcuts</option><option value="rejected_parts">Rejected parts</option><option value="other">Other</option></SearchSelect></label><label>Owner<SearchSelect name="ownership"><option value="customer">Customer-owned</option><option value="factory">Factory-owned by agreement</option></SearchSelect></label>{field('agreementReference','Ownership agreement reference','text',false)}</>}
- </div><button disabled={busy} type="submit">Save {page}</button></form>
- {page==='Manufacturing BOM'&&<section className="panel"><h3>Material planning by order quantity</h3><SearchSelect value={selectedBom} onChange={e=>setSelectedBom(e.target.value)}>{choice(rows,x=>x.revision+' · '+(products.find(p=>p._id===x.productId)?.name||''))}</SearchSelect><button onClick={previewBOM} disabled={!selectedBom}>Calculate requirements</button>{preview&&<div className="tablewrap"><table><thead><tr><th>Material</th><th>Required</th><th>Available</th><th>To procure</th></tr></thead><tbody>{preview.requirements.map((r,i)=><tr key={i}><td>{products.find(p=>p._id===r.productId)?.name||r.productId}</td><td>{r.required}</td><td>{r.available}</td><td>{r.shortage}</td></tr>)}</tbody></table></div>}</section>}
- <section className="panel"><h3>Saved records ({rows.length})</h3><div className="tablewrap"><table><thead><tr><th>Reference</th><th>Item / status</th><th>Actions</th></tr></thead><tbody>{rows.map(r=><tr key={r._id}><td>{r.number||r.revision||r.materialDescription}</td><td>{r.status||r.quantity||'—'}</td><td>
- {page==='Material Requisitions'&&['pending','awaiting_procurement'].includes(r.status)&&['owner','admin','store_user'].includes(user.role)&&<button className="small" onClick={()=>submit('/materialrequisitions/'+r._id+'/cancel',{},'PATCH')}>Cancel</button>}
- {page==='Material Indents'&&r.status==='pending'&&['owner','admin'].includes(user.role)&&<><button className="small" onClick={()=>submit('/materialindents/'+r._id+'/decision',{status:'approved'},'PATCH')}>Approve</button><button className="small" onClick={()=>submit('/materialindents/'+r._id+'/decision',{status:'rejected'},'PATCH')}>Reject</button></>}
- {page==='Material Indents'&&r.status==='approved'&&['owner','admin'].includes(user.role)&&<button className="small" onClick={async()=>{const supplierId=window.prompt('Supplier ID',r.supplierId||'');const warehouseId=window.prompt('Warehouse ID',r.warehouseId||'');const unitCost=Number(window.prompt('Unit cost','0'));if(supplierId&&warehouseId)await submit('/materialindents/'+r._id+'/generate-po',{supplierId,warehouseId,unitCost})}}>Generate PO</button>}
- </td></tr>)}</tbody></table></div></section></>;
-}
+createRoot(document.getElementById('root')).render(<App />);
