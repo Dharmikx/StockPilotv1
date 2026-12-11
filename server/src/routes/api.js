@@ -16,7 +16,9 @@ const parse=(schema,body)=>{const result=schema.safeParse(body);if(!result.succe
 const text=z.string().trim().min(1).max(120);
 const id=z.string().refine(validId,'Invalid ID');
 const positive=z.number().int().positive();
-const cookieOptions=()=>({httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/',maxAge:7*24*60*60*1000});
+const isProd=()=>process.env.NODE_ENV==='production'||Boolean(process.env.VERCEL);
+const cookieClearOptions=()=>({httpOnly:true,secure:isProd(),sameSite:isProd()?'none':'lax',path:'/'});
+const cookieOptions=()=>({...cookieClearOptions(),maxAge:7*24*60*60*1000});
 const loginCookie=(res,user)=>res.cookie('sp_token',jwt.sign({id:String(user._id),organizationId:String(user.organizationId),role:user.role,sessionVersion:user.sessionVersion||0},process.env.JWT_SECRET,{expiresIn:'7d'}),cookieOptions());
 const publicUser=u=>({id:u._id,name:u.name,email:u.email,username:u.username,role:u.role,permissions:u.permissions||{},requestedRole:u.requestedRole||'viewer',organizationId:u.organizationId});
 const normalize=v=>v.trim().toLowerCase();
@@ -70,7 +72,7 @@ router.post('/auth/reset-password',asyncRoute(async(req,res)=>{
  const d=parse(z.object({token:z.string(),password:z.string().min(10).max(128)}),req.body);
  const token=await consumeEmailToken(d.token,'reset');if(!token)bad('Password reset link is invalid or expired',400);
  await User.updateOne({_id:token.userId},{$set:{passwordHash:await bcrypt.hash(d.password,12)},$inc:{sessionVersion:1}});
- res.clearCookie('sp_token',cookieOptions());res.json({message:'Password updated. Sign in with your new password.'});
+ res.clearCookie('sp_token',cookieClearOptions());res.json({message:'Password updated. Sign in with your new password.'});
 }));
 router.post('/auth/login',asyncRoute(async(req,res)=>{
  const d=parse(z.object({identifier:z.string().min(3),password:z.string()}),req.body);
@@ -82,7 +84,7 @@ router.post('/auth/login',asyncRoute(async(req,res)=>{
  const company=await Organization.findById(user.organizationId);if(!company?.verified||company.status!=='active')bad('Company has not been activated',403);
  loginCookie(res,user);res.json({user:publicUser(user)});
 }));
-router.post('/auth/logout',asyncRoute(async(req,res)=>{const token=req.cookies?.sp_token;if(token){try{const payload=jwt.verify(token,process.env.JWT_SECRET);await User.updateOne({_id:payload.id,organizationId:payload.organizationId},{$inc:{sessionVersion:1}})}catch{}}res.clearCookie('sp_token',{path:'/',sameSite:'lax',secure:process.env.NODE_ENV==='production'});res.json({ok:true})}));
+router.post('/auth/logout',asyncRoute(async(req,res)=>{const token=req.cookies?.sp_token;if(token){try{const payload=jwt.verify(token,process.env.JWT_SECRET);await User.updateOne({_id:payload.id,organizationId:payload.organizationId},{$inc:{sessionVersion:1}})}catch{}}res.clearCookie('sp_token',cookieClearOptions());res.json({ok:true})}));
 router.get('/auth/me',auth,asyncRoute(async(req,res)=>{const user=await User.findOne({_id:req.user.id,organizationId:req.user.organizationId});if(!user)bad('User not found',401);res.json({user:publicUser(user)})}));
 router.use(auth);
 // Persistent role-targeted notifications: successful workflow mutations only.

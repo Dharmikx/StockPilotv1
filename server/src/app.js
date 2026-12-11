@@ -11,6 +11,9 @@ import { connectDB } from "./lib/db.js";
 const app = express();
 
 app.disable("x-powered-by");
+if (process.env.VERCEL) {
+  app.set("trust proxy", 1);
+}
 app.use(helmet());
 
 // Read the exact origins configured by the deployment environment.
@@ -125,6 +128,7 @@ app.use(
   }),
 );
 
+app.get("/", (req, res) => res.json({ status: "ok" }));
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 
 app.use(
