@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import './style.css';
+import { apiRequest as request } from './lib/api.js';
 import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } from './config/navigation.js';
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
@@ -34,29 +35,6 @@ import {
   PlanningPage,
   itemCategories,
 } from './pages/ExistingModules.jsx';
-
-const base = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-const API = `${base}/api`;
-
-async function request(path, method = 'GET', body) {
-  const response = await fetch(API + path, {
-    method,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const raw = await response.text();
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw Error(`API returned non-JSON (${response.status}). Check backend URL, MongoDB and Vite proxy. Response: ${raw.slice(0, 120)}`);
-  }
-  if (!response.ok) {
-    throw Error(typeof data.error === 'string' ? data.error : data.error?.message || data.message || `Request failed (${response.status})`);
-  }
-  return data;
-}
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
@@ -155,6 +133,13 @@ function App() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const onEntityCreated = () => load(user);
+    window.addEventListener('sp-entity-created', onEntityCreated);
+    return () => window.removeEventListener('sp-entity-created', onEntityCreated);
+  }, [user]);
 
   async function submit(path, body, method = 'POST') {
     setBusy(true);
@@ -367,7 +352,7 @@ function App() {
   const canCreateBasic = page === 'Products' ? ownerAdmin || user.permissions?.canCreateProduct : page === 'Suppliers' ? ownerAdmin || user.permissions?.canCreateSupplier : ownerAdmin || isStore;
   const canEdit = ownerAdmin || isStore;
   const select = (items, label = 'Select') => <><option value="">{label}</option>{items.map((x) => <option key={x._id} value={x._id}>{x.name}{x.sku ? ' · ' + x.sku : ''}</option>)}</>;
-  const fields = { Products: [['name', 'Product name'], ['sku', 'SKU'], ['reorderPoint', 'Reorder point', 'number']], Warehouses: [['name', 'Warehouse name'], ['code', 'Warehouse code'], ['location', 'Location']], Suppliers: [['name', 'Supplier name'], ['email', 'Email', 'email'], ['phone', 'Phone']] };
+  const fields = { Products: [['name', 'Product name'], ['sku', 'SKU'], ['reorderPoint', 'Reorder point', 'number']], Warehouses: [['name', 'Warehouse name'], ['code', 'Warehouse code'], ['location', 'Location']], Suppliers: [['name', 'Supplier name'], ['gstin', 'GSTIN'], ['state', 'State'], ['email', 'Email', 'email'], ['phone', 'Phone']] };
 
   async function createBasic(e) {
     e.preventDefault();
@@ -613,7 +598,7 @@ function App() {
             {canCreateBasic && (
               <Form title={'Add ' + page.slice(0, -1).toLowerCase()} onSubmit={createBasic}>
                 {fields[page].map(([key, label, type]) => (
-                  <label key={key}>{label}<input name={key} type={type || 'text'} min={type === 'number' ? 0 : undefined} defaultValue={key === 'reorderPoint' ? 10 : undefined} required={key !== 'location' && key !== 'email' && key !== 'phone'} /></label>
+                  <label key={key}>{label}<input name={key} type={type || 'text'} min={type === 'number' ? 0 : undefined} defaultValue={key === 'reorderPoint' ? 10 : undefined} required={!['location', 'email', 'phone', 'gstin', 'state'].includes(key)} /></label>
                 ))}
                 {page === 'Products' && (
                   <>

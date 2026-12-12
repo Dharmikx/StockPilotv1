@@ -485,3 +485,46 @@ footer { font-size: 11px; color: #64748b; text-align: center; margin: 32px 0 12p
   border-radius: 8px;
 }
 
+.sp-combo-create {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px dashed #cbd5e1 !important;
+  margin-top: 4px;
+  padding-top: 8px !important;
+  color: #1d4ed8 !important;
+  font-weight: 700 !important;
+  background: #eff6ff !important;
+}
+.sp-combo-create:hover {
+  background: #dbeafe !important;
+}
+.sp-combo-create kbd {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: #ffffff;
+  border: 1px solid #93c5fd;
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: #1e40af;
+}
+
+.sp-qc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(15, 23, 42, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.sp-qc-modal {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  border: 1px solid #cbd5e1;
+}
+

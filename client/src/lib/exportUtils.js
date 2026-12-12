@@ -183,42 +183,44 @@ export function generateTaxInvoicePDF({ voucher, company, partyLedger, mode = 'd
     'Debit Note': 'DEBIT NOTE',
   };
   const docTitle = titleMap[voucher.voucherType] || `${voucher.voucherType.toUpperCase()} VOUCHER`;
+  const copyTag = voucher.voucherType === 'Sales' ? 'ORIGINAL FOR RECIPIENT  |  ' : '';
 
   drawCompanyBanner(doc, {
     company,
     docTitle,
-    docSubtitle: `No: ${voucher.voucherNumber}  |  Date: ${fmtDate(voucher.date)}`,
+    docSubtitle: `${copyTag}No: ${voucher.voucherNumber}  |  Date: ${fmtDate(voucher.date)}`,
   });
 
   // Party & Invoice Info Boxes
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, 33, 90, 32, 2, 2, 'FD');
-  doc.roundedRect(108, 33, pageWidth - 122, 32, 2, 2, 'FD');
+  doc.roundedRect(14, 33, 94, 34, 2, 2, 'FD');
+  doc.roundedRect(112, 33, pageWidth - 126, 34, 2, 2, 'FD');
 
   const partyName = partyLedger?.name || voucher.partyLedgerId?.name || 'Cash / Counter Party';
   const partyGstin = partyLedger?.gstin || voucher.partyLedgerId?.gstin || 'Unregistered / N/A';
   const partyState = partyLedger?.state || voucher.placeOfSupply || '—';
+  const partyContact = [partyLedger?.phone, partyLedger?.email].filter(Boolean).join(' · ');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(37, 99, 235);
   doc.text('BILL TO / PARTY DETAILS', 18, 39);
-  doc.text('INVOICE METADATA', 112, 39);
+  doc.text('INVOICE METADATA', 116, 39);
 
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(10);
-  doc.text(partyName, 18, 45);
+  doc.text(partyName.slice(0, 42), 18, 45);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.text(`GSTIN: ${partyGstin}`, 18, 51);
-  doc.text(`State / Place of Supply: ${partyState}`, 18, 56);
-  doc.text(`Status: ${(voucher.status || 'posted').toUpperCase()}`, 18, 61);
+  doc.text(`GSTIN / UIN: ${partyGstin}`, 18, 50.5);
+  doc.text(`State / Place of Supply: ${partyState}`, 18, 55.5);
+  doc.text(partyContact ? partyContact.slice(0, 44) : `Status: ${(voucher.status || 'posted').toUpperCase()}`, 18, 60.5);
 
-  doc.text(`Voucher No: ${voucher.voucherNumber}`, 112, 45);
-  doc.text(`Reference No: ${voucher.referenceNumber || voucher.voucherNumber}`, 112, 51);
-  doc.text(`Supply Type: ${voucher.gstType === 'inter' ? 'Inter-State (IGST)' : voucher.gstType === 'intra' ? 'Intra-State (CGST+SGST)' : 'Standard / Exempt'}`, 112, 56);
-  doc.text(`Currency: ${voucher.currencyCode || 'INR'}`, 112, 61);
+  doc.text(`Invoice No: ${voucher.voucherNumber}`, 116, 45);
+  doc.text(`Reference No: ${voucher.referenceNumber || voucher.voucherNumber}`, 116, 50.5);
+  doc.text(`Supply Type: ${voucher.gstType === 'inter' ? 'Inter-State (IGST)' : voucher.gstType === 'intra' ? 'Intra-State (CGST+SGST)' : 'Standard / Exempt'}`, 116, 55.5);
+  doc.text(`Date: ${fmtDate(voucher.date)}  |  Currency: ${voucher.currencyCode || 'INR'}`, 116, 60.5);
 
   const hasItems = Array.isArray(voucher.inventoryLines) && voucher.inventoryLines.length > 0;
   let finalY = 70;
@@ -318,7 +320,21 @@ export function generateTaxInvoicePDF({ voucher, company, partyLedger, mode = 'd
     doc.text('Narration / Remarks:', 14, finalY);
     doc.setFont('helvetica', 'normal');
     doc.text(voucher.narration, 14, finalY + 4.5, { maxWidth: pageWidth - 28 });
+    finalY += 12;
   }
+
+  const declY = Math.min(finalY + 4, doc.internal.pageSize.getHeight() - 32);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  doc.text('Declaration:', 14, declY);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    'We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct.',
+    14,
+    declY + 4.5,
+    { maxWidth: pageWidth - 28 },
+  );
 
   addComputerGeneratedFooter(
     doc,

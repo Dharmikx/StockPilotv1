@@ -25,7 +25,7 @@ User.schema.index({email:1},{unique:true});
 User.schema.index({username:1},{unique:true});
 export const Warehouse=model('Warehouse',new Schema({...org,name:str,code:{...str,uppercase:true},location:{type:String,default:''}},opts));
 Warehouse.schema.index({organizationId:1,code:1},{unique:true});
-export const Supplier=model('Supplier',new Schema({...org,name:str,email:{type:String,default:''},phone:{type:String,default:''}},opts));
+export const Supplier=model('Supplier',new Schema({...org,name:str,email:{type:String,default:''},phone:{type:String,default:''},gstin:{type:String,trim:true,uppercase:true,default:''},state:{type:String,trim:true,default:''},address:{type:String,trim:true,default:''}},opts));
 export const Product=model('Product',new Schema({...org,name:str,sku:{...str,uppercase:true},unit:{type:String,enum:['pcs','kg','box','meter'],default:'pcs'},category:{type:String,enum:['unclassified','customer_owned','manufactured','raw_material','stationery','machine_spare','consumable','miscellaneous'],default:'unclassified'},description:{type:String,default:''},reorderPoint:{type:Number,default:10,min:0},active:{type:Boolean,default:true}},opts));
 Product.schema.index({organizationId:1,sku:1},{unique:true});
 export const Stock=model('Stock',new Schema({...org,productId:ref('Product'),warehouseId:ref('Warehouse'),quantity:{type:Number,default:0,min:0}},opts));
@@ -40,7 +40,7 @@ export const AuthToken=model('AuthToken',new Schema({userId:ref('User'),tokenHas
 AuthToken.schema.index({expiresAt:1},{expireAfterSeconds:0});
 
 // Factory traceability records share an organizationId for strict tenant isolation.
-export const Customer=model('Customer',new Schema({...org,name:str,customerCode:str,email:{type:String,default:''},phone:{type:String,default:''}},opts));
+export const Customer=model('Customer',new Schema({...org,name:str,customerCode:str,email:{type:String,default:''},phone:{type:String,default:''},gstin:{type:String,trim:true,uppercase:true,default:''},state:{type:String,trim:true,default:''},address:{type:String,trim:true,default:''}},opts));
 Customer.schema.index({organizationId:1,customerCode:1},{unique:true});
 export const Drawing=model('Drawing',new Schema({...org,productId:ref('Product'),drawingNumber:str,revisions:[{revision:String,notes:String,createdAt:{type:Date,default:Date.now}}]},opts));
 Drawing.schema.index({organizationId:1,productId:1,drawingNumber:1},{unique:true});

@@ -151,6 +151,9 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
   useEffect(() => {
     loadAll();
+    const onEntityCreated = () => loadAll();
+    window.addEventListener('sp-entity-created', onEntityCreated);
+    return () => window.removeEventListener('sp-entity-created', onEntityCreated);
   }, []);
 
   function switchTab(next) {
@@ -179,6 +182,58 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
   const vouchers = boot?.vouchers || [];
   const summary = filteredStmt || boot?.summary;
   const outstandings = filteredStmt?.outstandings || boot?.outstandings;
+
+  const gstInvoicesList = (gstData?.vouchers?.length ? gstData.vouchers : vouchers.filter((v) => ['Sales', 'Purchase', 'Credit Note', 'Debit Note'].includes(v.voucherType)));
+  const gstConsolidatedRows = (() => {
+    let sumTaxable = 0, sumCgst = 0, sumSgst = 0, sumIgst = 0, sumTotal = 0;
+    const body = gstInvoicesList.map((v) => {
+      const lines = v.inventoryLines || [];
+      const taxable = lines.reduce((s, l) => s + Number(l.taxableAmount || 0), 0);
+      const cgst = lines.reduce((s, l) => s + Number(l.cgst || 0), 0);
+      const sgst = lines.reduce((s, l) => s + Number(l.sgst || 0), 0);
+      const igst = lines.reduce((s, l) => s + Number(l.igst || 0), 0);
+      const tax = cgst + sgst + igst;
+      const total = lines.reduce((s, l) => s + Number(l.total || 0), 0) || (v.entries || []).filter((e) => e.type === 'Dr').reduce((s, e) => s + e.amount, 0);
+      sumTaxable += taxable;
+      sumCgst += cgst;
+      sumSgst += sgst;
+      sumIgst += igst;
+      sumTotal += total;
+      return [
+        fmtDate(v.date),
+        v.voucherNumber,
+        v.voucherType,
+        v.partyLedgerId?.name || 'Party',
+        v.partyLedgerId?.gstin || 'Unregistered',
+        v.placeOfSupply || v.partyLedgerId?.state || '—',
+        Math.round(taxable * 100) / 100,
+        Math.round(cgst * 100) / 100,
+        Math.round(sgst * 100) / 100,
+        Math.round(igst * 100) / 100,
+        Math.round(tax * 100) / 100,
+        Math.round(total * 100) / 100,
+        v.status || 'posted',
+      ];
+    });
+    if (body.length) {
+      body.push([
+        'TOTAL',
+        `${body.length} Invoices`,
+        '',
+        '',
+        '',
+        '',
+        Math.round(sumTaxable * 100) / 100,
+        Math.round(sumCgst * 100) / 100,
+        Math.round(sumSgst * 100) / 100,
+        Math.round(sumIgst * 100) / 100,
+        Math.round((sumCgst + sumSgst + sumIgst) * 100) / 100,
+        Math.round(sumTotal * 100) / 100,
+        '',
+      ]);
+    }
+    return body;
+  })();
 
   const drTotal = vEntries.filter((e) => e.type === 'Dr').reduce((s, e) => s + Number(e.amount || 0), 0);
   const crTotal = vEntries.filter((e) => e.type === 'Cr').reduce((s, e) => s + Number(e.amount || 0), 0);
@@ -414,6 +469,10 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                       <td style={{ minWidth: 210 }}>
                         <SearchSelect
                           required
+                          request={request}
+                          createType="ledger"
+                          createLabel="Ledger / Party"
+                          createDefaults={{ groups }}
                           value={row.ledgerId}
                           onChange={(e) =>
                             setVEntries((arr) => arr.map((x, idx) => (idx === i ? { ...x, ledgerId: e.target.value } : x)))
@@ -701,7 +760,19 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             </label>
             <label>
               Party A/c Name (Debtor / Creditor)
-              <SearchSelect required value={invParty} onChange={(e) => setInvParty(e.target.value)}>
+              <SearchSelect
+                required
+                name="partyLedgerId"
+                request={request}
+                createType="party"
+                createLabel="Party (Customer / Supplier)"
+                createDefaults={{
+                  groups,
+                  groupName: invType === 'Purchase' || invType === 'Credit Note' ? 'Sundry Creditors' : 'Sundry Debtors',
+                }}
+                value={invParty}
+                onChange={(e) => setInvParty(e.target.value)}
+              >
                 <option value="">Select party ledger</option>
                 {ledgers.map((l) => (
                   <option key={l._id} value={l._id}>
@@ -712,7 +783,19 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             </label>
             <label>
               Sales / Purchase Ledger
-              <SearchSelect required value={invAcct} onChange={(e) => setInvAcct(e.target.value)}>
+              <SearchSelect
+                required
+                name="accountLedgerId"
+                request={request}
+                createType="ledger"
+                createLabel="Sales / Purchase Ledger"
+                createDefaults={{
+                  groups,
+                  groupName: invType === 'Purchase' ? 'Purchase Accounts' : 'Sales Accounts',
+                }}
+                value={invAcct}
+                onChange={(e) => setInvAcct(e.target.value)}
+              >
                 <option value="">Select account ledger</option>
                 {ledgers.map((l) => (
                   <option key={l._id} value={l._id}>{l.name}</option>
@@ -765,23 +848,41 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                   const lineTotal = sub * (1 + (invGstType === 'exempt' ? 0 : Number(l.gstRate || 0)) / 100);
                   return (
                     <tr key={i}>
-                      <td style={{ minWidth: 160 }}>
-                        <select
+                      <td style={{ minWidth: 190 }}>
+                        <SearchSelect
+                          name="productId"
+                          request={request}
+                          createType="product"
+                          createLabel="Product / Item"
                           value={l.productId}
                           onChange={(e) => {
                             const p = products.find((x) => x._id === e.target.value);
                             setInvLines((arr) =>
                               arr.map((row, idx) =>
-                                idx === i ? { ...row, productId: e.target.value, description: p ? p.name : row.description, unit: p?.unit || row.unit } : row,
+                                idx === i
+                                  ? {
+                                      ...row,
+                                      productId: e.target.value,
+                                      description: p ? p.name : row.description,
+                                      unit: p?.unit || row.unit,
+                                    }
+                                  : row,
                               ),
                             );
                           }}
+                          onQuickCreated={(p) =>
+                            setInvLines((arr) =>
+                              arr.map((row, idx) =>
+                                idx === i ? { ...row, productId: p._id, description: p.name, unit: p.unit || row.unit } : row,
+                              ),
+                            )
+                          }
                         >
                           <option value="">Custom item</option>
                           {products.map((p) => (
                             <option key={p._id} value={p._id}>{p.sku} · {p.name}</option>
                           ))}
-                        </select>
+                        </SearchSelect>
                       </td>
                       <td style={{ minWidth: 170 }}>
                         <input
@@ -914,21 +1015,20 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
         <section className="panel">
           <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-            <h3>Posted Tax Invoices &amp; Bills</h3>
+            <div>
+              <h3>Posted Tax Invoices &amp; Bills (Individual PDF or Consolidated GST Report)</h3>
+              <p className="muted">Download/Print any single customer Tax Invoice PDF, or export the consolidated GST register with CGST, SGST &amp; IGST totals.</p>
+            </div>
             <ExportBar
               compact
-              filename="GST_Invoices_Register"
-              title="GST Invoices & Bills Register"
-              sheetName="Invoices"
+              filename="Consolidated_GST_Report"
+              title="Consolidated GST Tax Invoices & Bills Register"
+              subtitle={`Outward Tax: ${money((gstData?.outward?.cgst || 0) + (gstData?.outward?.sgst || 0) + (gstData?.outward?.igst || 0))} | ITC: ${money((gstData?.inward?.cgst || 0) + (gstData?.inward?.sgst || 0) + (gstData?.inward?.igst || 0))}`}
+              sheetName="ConsolidatedGST"
+              orientation="landscape"
               company={company}
-              headers={['Date', 'Invoice No', 'Type', 'Party', 'GSTIN', 'Taxable (INR)', 'Total (INR)', 'Status']}
-              rows={vouchers
-                .filter((v) => ['Sales', 'Purchase', 'Credit Note', 'Debit Note'].includes(v.voucherType))
-                .map((v) => {
-                  const taxable = (v.inventoryLines || []).reduce((s, l) => s + Number(l.taxableAmount || 0), 0);
-                  const total = (v.inventoryLines || []).reduce((s, l) => s + Number(l.total || 0), 0) || (v.entries || []).filter((e) => e.type === 'Dr').reduce((s, e) => s + e.amount, 0);
-                  return [fmtDate(v.date), v.voucherNumber, v.voucherType, v.partyLedgerId?.name || 'Party', v.partyLedgerId?.gstin || '—', taxable, total, v.status];
-                })}
+              headers={['Date', 'Invoice No', 'Type', 'Party Name', 'Party GSTIN', 'Place of Supply', 'Taxable (INR)', 'CGST', 'SGST', 'IGST', 'Total Tax', 'Grand Total', 'Status']}
+              rows={gstConsolidatedRows}
             />
           </div>
           <div className="tablewrap">
@@ -1547,6 +1647,85 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
               </div>
             </section>
           </div>
+          <section className="panel" style={{ marginTop: 18 }}>
+            <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <h3>Consolidated GST Report (Sales, Purchase &amp; Notes Breakdown)</h3>
+                <p className="muted">Complete consolidated GSTR invoice breakdown with CGST, SGST, IGST &amp; customer-ready individual invoice downloads.</p>
+              </div>
+              <ExportBar
+                compact
+                filename="Consolidated_GST_Return_Report"
+                title="Consolidated GST Report (GSTR-1 / GSTR-2B)"
+                subtitle={`Net GST Payable: ${money(gstData?.netPayable?.total)} (CGST ${money(gstData?.netPayable?.cgst)} | SGST ${money(gstData?.netPayable?.sgst)} | IGST ${money(gstData?.netPayable?.igst)})`}
+                sheetName="GSTConsolidated"
+                orientation="landscape"
+                company={company}
+                headers={['Date', 'Invoice No', 'Type', 'Party Name', 'Party GSTIN', 'Place of Supply', 'Taxable (INR)', 'CGST', 'SGST', 'IGST', 'Total Tax', 'Grand Total', 'Status']}
+                rows={gstConsolidatedRows}
+              />
+            </div>
+            <div className="tablewrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Invoice No</th>
+                    <th>Type</th>
+                    <th>Party &amp; GSTIN</th>
+                    <th>Taxable</th>
+                    <th>CGST</th>
+                    <th>SGST</th>
+                    <th>IGST</th>
+                    <th>Total</th>
+                    <th>Invoice PDF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gstInvoicesList.map((v) => {
+                    const lines = v.inventoryLines || [];
+                    const taxable = lines.reduce((s, l) => s + Number(l.taxableAmount || 0), 0);
+                    const cgst = lines.reduce((s, l) => s + Number(l.cgst || 0), 0);
+                    const sgst = lines.reduce((s, l) => s + Number(l.sgst || 0), 0);
+                    const igst = lines.reduce((s, l) => s + Number(l.igst || 0), 0);
+                    const total = lines.reduce((s, l) => s + Number(l.total || 0), 0);
+                    return (
+                      <tr key={v._id}>
+                        <td>{fmtDate(v.date)}</td>
+                        <td className="mono">{v.voucherNumber}</td>
+                        <td><span className="pill">{v.voucherType}</span></td>
+                        <td><strong>{v.partyLedgerId?.name || 'Party'}</strong><small style={{ display: 'block' }}>{v.partyLedgerId?.gstin || 'Unregistered'}</small></td>
+                        <td className="num">{money(taxable)}</td>
+                        <td className="num">{money(cgst)}</td>
+                        <td className="num">{money(sgst)}</td>
+                        <td className="num">{money(igst)}</td>
+                        <td className="num"><strong>{money(total)}</strong></td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() => generateTaxInvoicePDF({ voucher: v, company, partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)), mode: 'download' })}
+                            >
+                              <Download size={12} /> PDF
+                            </button>
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() => generateTaxInvoicePDF({ voucher: v, company, partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)), mode: 'print' })}
+                            >
+                              <Printer size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!gstInvoicesList.length && <tr><td colSpan="10" className="muted">No GST invoices posted yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       )}
 

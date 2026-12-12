@@ -108,6 +108,9 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
 
   useEffect(() => {
     loadAll();
+    const onEntityCreated = () => loadAll();
+    window.addEventListener('sp-entity-created', onEntityCreated);
+    return () => window.removeEventListener('sp-entity-created', onEntityCreated);
   }, [attDate]);
 
   function switchTab(next) {

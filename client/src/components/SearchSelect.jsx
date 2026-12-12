@@ -1,6 +1,50 @@
 import React, { useEffect, useState } from 'react';
+import { apiRequest } from '../lib/api.js';
+import QuickCreateModal from './QuickCreateModal.jsx';
 
-export default function SearchSelect({ children, lookup, request, ...props }) {
+const CREATE_MAP = {
+  productId: 'product',
+  materialProductId: 'product',
+  supplierId: 'supplier',
+  customerId: 'customer',
+  warehouseId: 'warehouse',
+  fromWarehouseId: 'warehouse',
+  toWarehouseId: 'warehouse',
+  machineId: 'machine',
+  operatorId: 'operator',
+  toolId: 'tool',
+  employeeId: 'employee',
+  issuedTo: 'employee',
+  partyLedgerId: 'party',
+  accountLedgerId: 'ledger',
+  ledgerId: 'ledger',
+};
+
+const CREATE_LABELS = {
+  party: 'Party / Customer / Supplier',
+  ledger: 'Ledger',
+  customer: 'Customer',
+  supplier: 'Supplier',
+  product: 'Product / Item',
+  warehouse: 'Warehouse',
+  machine: 'Machine',
+  operator: 'Operator',
+  employee: 'Employee',
+  tool: 'Tool',
+};
+
+export default function SearchSelect({
+  children,
+  lookup,
+  request,
+  createType,
+  createLabel,
+  createDefaults,
+  allowCreate = true,
+  onQuickCreated,
+  ...props
+}) {
+  const fetchFn = request || apiRequest;
   const options = React.Children.toArray(children).flatMap((x) =>
     x.type === React.Fragment ? React.Children.toArray(x.props.children) : [x],
   );
@@ -20,10 +64,15 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
     requisitionId: 'materialrequisitions?open=1',
   };
   const path = lookup === false ? null : lookup || lookupPaths[props.name];
+  const resolvedCreateType = allowCreate === false ? null : createType || CREATE_MAP[props.name] || null;
+  const resolvedCreateLabel = createLabel || (resolvedCreateType ? CREATE_LABELS[resolvedCreateType] : 'Record');
+
   const [chosen, setChosen] = useState(String(props.defaultValue ?? (options[0] ? val(options[0]) : '')));
   const [cached, setCached] = useState(null);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [qcOpen, setQcOpen] = useState(false);
+  const [qcInitialName, setQcInitialName] = useState('');
   const [remote, setRemote] = useState([]);
   const [failed, setFailed] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -36,7 +85,7 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
     .filter((x) => !options.some((o) => val(o) === String(x._id)))
     .map((x) => (
       <option key={x._id} value={x._id}>
-        {[x.name || x.number || x.orderNumber || x.code, x.sku || x.employeeCode].filter(Boolean).join(' · ')}
+        {[x.name || x.number || x.orderNumber || x.code, x.sku || x.employeeCode || x.groupId?.name].filter(Boolean).join(' · ')}
         {x.quantity != null && path?.startsWith('materialrequisitions')
           ? ' · ' + (x.quantity - (x.issuedQuantity || 0)) + ' remaining'
           : ''}
@@ -64,10 +113,10 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
     setRemote([]);
     setFailed(false);
     setHighlight(0);
-    if (!path || !open || props.disabled || !request) return;
+    if (!path || !open || props.disabled) return;
     let live = true;
     const timer = setTimeout(() => {
-      request('/' + path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(query.trim()))
+      fetchFn('/' + path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(query.trim()))
         .then((r) => {
           if (live) setRemote(r.items || []);
         })
@@ -81,7 +130,7 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
     };
   }, [path, query, open, props.disabled]);
 
-  const searchable = !!path || options.length > 6 || options.some((x) => /^[a-f0-9]{24}$/i.test(val(x)));
+  const searchable = !!path || !!resolvedCreateType || options.length > 6 || options.some((x) => /^[a-f0-9]{24}$/i.test(val(x)));
   if (!searchable) return <select {...props}>{children}</select>;
 
   function choose(x) {
@@ -92,6 +141,24 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
     setOpen(false);
     setQuery('');
     props.onChange?.({ target: { value, name: props.name }, currentTarget: { value, name: props.name } });
+  }
+
+  function openQuickCreate() {
+    if (!resolvedCreateType || props.disabled) return;
+    setQcInitialName(query.trim());
+    setOpen(false);
+    setQcOpen(true);
+  }
+
+  function handleCreated(doc) {
+    const textLabel = [doc.name || doc.code, doc.sku || doc.employeeCode || doc.customerCode || doc.groupId?.name]
+      .filter(Boolean)
+      .join(' · ');
+    const synthetic = <option key={doc._id} value={doc._id}>{textLabel || doc.name}</option>;
+    setRemote((prev) => [doc, ...prev.filter((p) => String(p._id) !== String(doc._id))]);
+    choose(synthetic);
+    onQuickCreated?.(doc);
+    setTimeout(() => input.current?.focus(), 40);
   }
 
   return (
@@ -121,7 +188,13 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
           if (!active) e.target.setCustomValidity('Select an option from the list');
         }}
         value={open ? query : selected && active ? label(selected) : ''}
-        placeholder={selected && active ? label(selected) : 'Type to search or select…'}
+        placeholder={
+          selected && active
+            ? label(selected)
+            : resolvedCreateType
+              ? `Search or Alt+C to create ${resolvedCreateLabel.toLowerCase()}…`
+              : 'Type to search or select…'
+        }
         onFocus={() => {
           setOpen(true);
           setQuery('');
@@ -132,6 +205,12 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
           setOpen(true);
         }}
         onKeyDown={(e) => {
+          if (resolvedCreateType && e.altKey && (e.key === 'c' || e.key === 'C' || e.code === 'KeyC')) {
+            e.preventDefault();
+            e.stopPropagation();
+            openQuickCreate();
+            return;
+          }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setOpen(true);
@@ -139,6 +218,7 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
           } else if (e.key === 'Enter' && open) {
             e.preventDefault();
             if (shown[highlight]) choose(shown[highlight]);
+            else if (resolvedCreateType && query.trim()) openQuickCreate();
           } else if (e.key === 'Escape') {
             setOpen(false);
             setQuery('');
@@ -179,7 +259,30 @@ export default function SearchSelect({ children, lookup, request, ...props }) {
           ))}
           {!shown.length && <small>No matching options</small>}
           {failed && <small>Search unavailable. Try again.</small>}
+          {resolvedCreateType && !props.disabled && (
+            <button
+              type="button"
+              className="sp-combo-create"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={openQuickCreate}
+            >
+              <span>
+                + Create {query.trim() ? `"${query.trim()}"` : `New ${resolvedCreateLabel}`}
+              </span>
+              <kbd>Alt+C</kbd>
+            </button>
+          )}
         </div>
+      )}
+      {resolvedCreateType && (
+        <QuickCreateModal
+          open={qcOpen}
+          entityType={resolvedCreateType}
+          initialName={qcInitialName}
+          defaults={createDefaults}
+          onClose={() => setQcOpen(false)}
+          onCreated={handleCreated}
+        />
       )}
     </div>
   );

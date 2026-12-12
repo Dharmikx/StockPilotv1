@@ -23,6 +23,7 @@ import {
   computeLedgerBalances,
   computeBillOutstandings,
   ensureTallyDefaults,
+  syncPartiesToLedgers,
 } from '../lib/accounting.js';
 
 const router = Router();
@@ -68,7 +69,7 @@ router.get(
   canFin,
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
-    await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
+    await syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
     const [groups, ledgers, costCategories, costCentres, currencies, budgets, vouchers] = await Promise.all([
       AccountGroup.find({ organizationId }).sort({ nature: 1, name: 1 }).lean(),
       Ledger.find({ organizationId }).populate('groupId', 'name nature affectsGrossProfit').sort({ name: 1 }).lean(),
@@ -117,7 +118,7 @@ router.post('/groups', canFin, asyncRoute(async (req, res) => {
 }));
 
 router.get('/ledgers', canFin, asyncRoute(async (req, res) => {
-  await ensureTallyDefaults(org(req), { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
+  await syncPartiesToLedgers(org(req), { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
   const items = await Ledger.find({ organizationId: org(req) }).populate('groupId', 'name nature').sort({ name: 1 }).lean();
   res.json({ items });
 }));
@@ -132,6 +133,9 @@ router.post('/ledgers', canFin, asyncRoute(async (req, res) => {
     gstin: z.string().max(20).default(''),
     pan: z.string().max(20).default(''),
     state: z.string().max(80).default(''),
+    address: z.string().max(300).default(''),
+    email: z.string().max(120).default(''),
+    phone: z.string().max(30).default(''),
     gstRegistrationType: z.enum(['Regular', 'Composition', 'Unregistered', 'Consumer', 'NA']).default('NA'),
     taxType: z.enum(['none', 'CGST', 'SGST', 'IGST', 'TDS', 'Cess']).default('none'),
     taxRate: z.number().min(0).max(100).default(0),
@@ -144,51 +148,60 @@ router.post('/ledgers', canFin, asyncRoute(async (req, res) => {
     maintainBillByBill: z.boolean().default(false),
     partyType: z.enum(['none', 'customer', 'supplier']).default('none'),
   }), req.body);
-  await owned(AccountGroup, d.groupId, org(req));
-  const doc = await Ledger.create({ ...d, organizationId: org(req) });
-  res.status(201).json(doc);
+  const organizationId = org(req);
+  const grp = await owned(AccountGroup, d.groupId, organizationId);
+  let partyType = d.partyType;
+  let customerId = null;
+  let supplierId = null;
+
+  if (partyType === 'customer' || grp.name === 'Sundry Debtors') {
+    partyType = 'customer';
+    let cust = await Customer.findOne({ organizationId, name: new RegExp(`^${d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+    if (!cust) {
+      const autoCode = (d.alias || d.name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'CUST') + '-' + String(Math.floor(100 + Math.random() * 900));
+      cust = await Customer.create({
+        organizationId,
+        name: d.name,
+        customerCode: d.alias || autoCode,
+        email: d.email || '',
+        phone: d.phone || '',
+        gstin: d.gstin || '',
+        state: d.state || '',
+        address: d.address || '',
+      }).catch(() => null);
+    }
+    if (cust) customerId = cust._id;
+  } else if (partyType === 'supplier' || grp.name === 'Sundry Creditors') {
+    partyType = 'supplier';
+    let sup = await Supplier.findOne({ organizationId, name: new RegExp(`^${d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+    if (!sup) {
+      sup = await Supplier.create({
+        organizationId,
+        name: d.name,
+        email: d.email || '',
+        phone: d.phone || '',
+        gstin: d.gstin || '',
+        state: d.state || '',
+        address: d.address || '',
+      }).catch(() => null);
+    }
+    if (sup) supplierId = sup._id;
+  }
+
+  const doc = await Ledger.create({
+    ...d,
+    partyType,
+    customerId,
+    supplierId,
+    gstRegistrationType: d.gstRegistrationType === 'NA' && d.gstin ? 'Regular' : d.gstRegistrationType,
+    organizationId,
+  });
+  const populated = await Ledger.findById(doc._id).populate('groupId', 'name nature').lean();
+  res.status(201).json(populated || doc);
 }));
 
 router.post('/ledgers/sync-parties', canFin, asyncRoute(async (req, res) => {
-  const organizationId = org(req);
-  await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
-  const [debtorGroup, creditorGroup, customers, suppliers, existing] = await Promise.all([
-    AccountGroup.findOne({ organizationId, name: 'Sundry Debtors' }).lean(),
-    AccountGroup.findOne({ organizationId, name: 'Sundry Creditors' }).lean(),
-    Customer.find({ organizationId }).lean(),
-    Supplier.find({ organizationId }).lean(),
-    Ledger.find({ organizationId }).select('name customerId supplierId').lean(),
-  ]);
-  const created = [];
-  if (debtorGroup) {
-    for (const c of customers) {
-      if (existing.some((l) => String(l.customerId) === String(c._id) || l.name.toLowerCase() === c.name.toLowerCase())) continue;
-      created.push(await Ledger.create({
-        organizationId,
-        name: c.name,
-        alias: c.customerCode,
-        groupId: debtorGroup._id,
-        openingType: 'Dr',
-        maintainBillByBill: true,
-        partyType: 'customer',
-        customerId: c._id,
-      }));
-    }
-  }
-  if (creditorGroup) {
-    for (const s of suppliers) {
-      if (existing.some((l) => String(l.supplierId) === String(s._id) || l.name.toLowerCase() === s.name.toLowerCase())) continue;
-      created.push(await Ledger.create({
-        organizationId,
-        name: s.name,
-        groupId: creditorGroup._id,
-        openingType: 'Cr',
-        maintainBillByBill: true,
-        partyType: 'supplier',
-        supplierId: s._id,
-      }));
-    }
-  }
+  const created = await syncPartiesToLedgers(org(req), { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
   res.json({ synced: created.length, items: created });
 }));
 

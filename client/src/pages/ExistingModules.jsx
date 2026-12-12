@@ -20,7 +20,7 @@ export const itemCategories = {
 const PROD_ROLES = ['owner', 'admin', 'production_user', 'production_supervisor', 'production_manager'];
 const STORE_ROLES = ['owner', 'admin', 'store_user', 'store_supervisor', 'store_manager'];
 const manufacturingConfig = {
-  Customers: { endpoint: 'customers', roles: ['owner', 'admin'], fields: [['name', 'Customer name'], ['customerCode', 'Customer code'], ['email', 'Email', 'email', false], ['phone', 'Phone', 'text', false]] },
+  Customers: { endpoint: 'customers', roles: ['owner', 'admin', 'finance_manager', 'accountant'], fields: [['name', 'Customer name'], ['customerCode', 'Customer code', 'text', false], ['gstin', 'GSTIN', 'text', false], ['state', 'State', 'text', false], ['email', 'Email', 'email', false], ['phone', 'Phone', 'text', false]] },
   Operators: { endpoint: 'operators', roles: PROD_ROLES, fields: [['name', 'Operator name'], ['employeeCode', 'Employee code']] },
   Machines: { endpoint: 'machines', roles: PROD_ROLES, fields: [['name', 'Machine name'], ['code', 'Machine code'], ['location', 'Location', 'text', false]] },
   'Material Lots': { endpoint: 'materiallots', roles: STORE_ROLES, fields: [['lotNumber', 'Lot number'], ['materialName', 'Material name'], ['quantity', 'Quantity', 'number'], ['supplierId', 'Supplier', 'supplier', false], ['orderType', 'Linked order type', 'orderType'], ['orderId', 'Sales / jobwork order (N/A allowed)', 'linkedorder', false]] },
