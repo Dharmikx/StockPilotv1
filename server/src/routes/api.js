@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import {z} from 'zod';
 import {Organization,User,Warehouse,Supplier,Product,Stock,Movement,PurchaseOrder,Customer,Drawing,MaterialLot,Machine,Operator,SalesOrder,ProductionBatch,ProductionRecord,Inspection,Dispatch,AuditLog,JobWorkOrder,JobWorkMovement,ProcessRouting,QCTemplate,SetupExecution,SetupTransfer,SetupRework,ToolItem,ToolMovement,ToolBalance,ToolRegrindBatch,WorkflowNotification,MaterialRequisition,MaterialIndent,MaterialIssue,ManufacturingBOM,ManufacturingWorkOrder,JobWorkScrap,AccountGroup,Ledger,FinanceBudget,Voucher,Employee,Attendance,LeaveRequest,PayrollRun} from '../models/index.js';
-import {auth,permit,permitCreate} from '../middleware/auth.js';
+import {auth,permit,permitCreate,invalidateAuthCache} from '../middleware/auth.js';
 import {asyncRoute,bad} from '../lib/errors.js';
 import {owned,moveStock,transaction,validId} from '../lib/operations.js';
 import {orderTotal} from '../lib/stock.js';
@@ -12,6 +12,7 @@ import {splitQuantities,dispatchable} from '../lib/quality.js';
 import {issueEmailToken,consumeEmailToken} from '../lib/mail.js';
 import {roundMoney,computeLedgerBalances,computeBillOutstandings,ensureTallyDefaults,syncPartiesToLedgers} from '../lib/accounting.js';
 import {computeAccruedPayrollToDate} from '../lib/payroll.js';
+import {cached,invalidateOrg} from '../lib/cache.js';
 import {CostCategory,CostCentre,Currency} from '../models/finance.js';
 import financeRouter from './finance.js';
 import hrRouter from './hr.js';
@@ -91,9 +92,15 @@ router.post('/auth/login',asyncRoute(async(req,res)=>{
  const company=await Organization.findById(user.organizationId);if(!company?.verified||company.status!=='active')bad('Company has not been activated',403);
  loginCookie(res,user);res.json({user:publicUser(user)});
 }));
-router.post('/auth/logout',asyncRoute(async(req,res)=>{const token=req.cookies?.sp_token;if(token){try{const payload=jwt.verify(token,process.env.JWT_SECRET);await User.updateOne({_id:payload.id,organizationId:payload.organizationId},{$inc:{sessionVersion:1}})}catch{}}res.clearCookie('sp_token',cookieClearOptions());res.json({ok:true})}));
-router.get('/auth/me',auth,asyncRoute(async(req,res)=>{const user=await User.findOne({_id:req.user.id,organizationId:req.user.organizationId});if(!user)bad('User not found',401);res.json({user:publicUser(user)})}));
+router.post('/auth/logout',asyncRoute(async(req,res)=>{const token=req.cookies?.sp_token;if(token){try{const payload=jwt.verify(token,process.env.JWT_SECRET);await User.updateOne({_id:payload.id,organizationId:payload.organizationId},{$inc:{sessionVersion:1}});await invalidateAuthCache(payload.id);}catch{}}res.clearCookie('sp_token',cookieClearOptions());res.json({ok:true})}));
+router.get('/auth/me',auth,asyncRoute(async(req,res)=>{const user=await User.findOne({_id:req.user.id,organizationId:req.user.organizationId}).lean();if(!user)bad('User not found',401);res.json({user:publicUser(user)})}));
 router.use(auth);
+// Automatically invalidate tenant L1/Redis read caches whenever a mutation succeeds.
+router.use((req,res,next)=>{
+ if(req.method==='GET'||req.method==='HEAD'||req.method==='OPTIONS')return next();
+ res.on('finish',()=>{if(res.statusCode<400&&req.user?.organizationId)invalidateOrg(req.user.organizationId).catch(()=>{});});
+ next();
+});
 // Workers/labourers/operators only have access to their personal self-service portal (working days, OT, salary, leave, complaints & notices).
 router.use((req,res,next)=>{
  if(req.user.role!=='worker')return next();
@@ -152,32 +159,38 @@ router.use((req,res,next)=>{
 // Backend read authorization; hiding sidebar alone is not a security boundary.
 const prodRoles=['owner','admin','production_user','production_supervisor','production_manager'];
 const storeRoles=['owner','admin','store_user','store_supervisor','store_manager'];
+const qualityRoles=['owner','admin','quality_manager','qc_inspector'];
+const financeRoles=['owner','admin','finance_manager','accountant'];
+const hrRoles=['owner','admin','hr_manager','hr_executive'];
 const readPermissions={
- '/team':['owner','admin'],'/company':['owner','admin','hr_manager','hr_executive','finance_manager','accountant','production_manager','production_supervisor','production_user','quality_manager','qc_inspector','store_manager','store_supervisor','store_user','worker'],
+ '/team':['owner','admin'],
+ '/company':['owner','admin',...hrRoles,...financeRoles,...prodRoles,...qualityRoles,...storeRoles],
+ '/dashboard':['owner','admin',...storeRoles],
+ '/products':['owner','admin',...storeRoles,...prodRoles,...qualityRoles,...financeRoles],
  '/employees/options':[...storeRoles], '/procurement/requirements':[...storeRoles],
- '/materialrequisitions':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector','store_user','store_supervisor','store_manager'], '/materialindents':[...storeRoles], '/materialissues':[...storeRoles], '/manufacturingboms':['owner','admin','production_user','production_supervisor','production_manager','store_user','store_supervisor','store_manager','quality_manager'], '/manufacturingworkorders':['owner','admin','production_user','production_supervisor','production_manager','store_user','store_supervisor','store_manager','quality_manager'], '/jobworkscrap':[...storeRoles],
- '/warehouses':[...storeRoles], '/suppliers':[...storeRoles,'finance_manager','accountant'],
- '/purchase-orders':[...storeRoles,'finance_manager','accountant'], '/stock':[...storeRoles], '/movements':[...storeRoles],
- '/customers':['owner','admin','finance_manager','accountant','store_user','store_supervisor','store_manager'],
- '/salesorders':[...storeRoles,'finance_manager','accountant'], '/jobworkorders':[...storeRoles],
- '/salesorders/fulfillment':[...storeRoles,'finance_manager','accountant'], '/jobworkorders/fulfillment':[...storeRoles],
+ '/materialrequisitions':[...prodRoles,...storeRoles], '/materialindents':[...storeRoles], '/materialissues':[...storeRoles], '/manufacturingboms':[...prodRoles,...storeRoles], '/manufacturingworkorders':[...prodRoles,...storeRoles], '/jobworkscrap':[...storeRoles],
+ '/warehouses':[...storeRoles,...financeRoles], '/suppliers':[...storeRoles,...financeRoles,...qualityRoles],
+ '/purchase-orders':[...storeRoles,...financeRoles], '/stock':[...storeRoles], '/movements':[...storeRoles],
+ '/customers':[...financeRoles,...storeRoles],
+ '/salesorders':[...storeRoles,...financeRoles,...prodRoles], '/jobworkorders':[...storeRoles,...prodRoles],
+ '/salesorders/fulfillment':[...storeRoles,...financeRoles], '/jobworkorders/fulfillment':[...storeRoles],
  '/jobworkmovements':[...storeRoles], '/dispatches':[...storeRoles],
- '/toolitems':[...storeRoles], '/toolbalances':[...storeRoles,'production_user','production_supervisor','production_manager'],
- '/toolmovements':[...storeRoles,'production_user','production_supervisor','production_manager'], '/toolregrinds':[...storeRoles],
- '/inspections':['owner','admin','quality_manager','qc_inspector'],
- '/productionrecords':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/productionbatches':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/machines':[...prodRoles], '/operators':[...prodRoles],
- '/drawings':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/materiallots':['owner','admin','store_user','store_supervisor','store_manager','quality_manager','qc_inspector'],
- '/processroutings':['owner','admin','production_user','production_supervisor','production_manager','quality_manager'],
- '/qctemplates':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/setupexecutions':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/setuptransfers':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/setupreworks':['owner','admin','production_user','production_supervisor','production_manager','quality_manager','qc_inspector'],
- '/dispatch-readiness':[...storeRoles], '/auditlogs':['owner','admin']
+ '/toolitems':[...storeRoles], '/toolbalances':[...storeRoles,...prodRoles],
+ '/toolmovements':[...storeRoles,...prodRoles], '/toolregrinds':[...storeRoles],
+ '/inspections':[...qualityRoles],
+ '/productionrecords':[...prodRoles],
+ '/productionbatches':[...prodRoles,...qualityRoles],
+ '/machines':[...prodRoles,...qualityRoles], '/operators':[...prodRoles],
+ '/drawings':[...qualityRoles,...prodRoles],
+ '/materiallots':[...qualityRoles,...storeRoles,...prodRoles],
+ '/processroutings':[...prodRoles,...qualityRoles],
+ '/qctemplates':[...qualityRoles,...prodRoles],
+ '/setupexecutions':[...prodRoles],
+ '/setuptransfers':[...prodRoles],
+ '/setupreworks':[...prodRoles],
+ '/dispatch-readiness':[...storeRoles,...prodRoles], '/auditlogs':['owner','admin']
 };
-router.use((req,res,next)=>{if(req.method!=='GET'||req.user.role==='owner')return next();if(req.path==='/suppliers'&&req.user.permissions?.canCreateSupplier===true)return next();const allowed=readPermissions[req.path];if(req.user.role==='viewer'&&!['/dashboard','/products'].includes(req.path))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));if(allowed&&!allowed.includes(req.user.role))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));next()});
+router.use((req,res,next)=>{if(req.method!=='GET'||req.user.role==='owner')return next();if(req.path==='/suppliers'&&req.user.permissions?.canCreateSupplier===true)return next();if(req.path==='/products'&&req.user.permissions?.canCreateProduct===true)return next();const allowed=readPermissions[req.path];if(req.user.role==='viewer'&&!['/bootstrap','/notifications','/company'].includes(req.path))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));if(allowed&&!allowed.includes(req.user.role))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));next()});
 router.get('/notifications',asyncRoute(async(req,res)=>{
  const filter={organizationId:org(req),recipientId:req.user.id};
  if(req.user.role!=='store_user')filter.kind={$ne:'requisition'};
@@ -188,7 +201,7 @@ router.get('/notifications',asyncRoute(async(req,res)=>{
 }));
 router.patch('/notifications/:id/read',asyncRoute(async(req,res)=>{const doc=await WorkflowNotification.findOneAndUpdate({_id:req.params.id,organizationId:org(req),recipientId:req.user.id},{$set:{readAt:new Date()}},{new:true});if(!doc)bad('Notification not found',404);res.json({item:doc})}));
 
-router.get('/company',asyncRoute(async(req,res)=>{const company=await Organization.findById(req.user.organizationId).lean();if(!['owner','admin'].includes(req.user.role)&&company)delete company.companyCode;res.json({company})}));
+router.get('/company',asyncRoute(async(req,res)=>{const company=await cached('company',60,org(req),()=>Organization.findById(req.user.organizationId).lean());const copy=company?{...company}:null;if(!['owner','admin'].includes(req.user.role)&&copy)delete copy.companyCode;res.json({company:copy})}));
 router.patch('/company/features',permit('owner','admin'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({setupOperations:z.boolean(),jobWork:z.boolean(),toolroom:z.boolean(),planningChain:z.boolean(),productMasterTemplates:z.boolean(),financeAdvanced:z.boolean(),hrAdvanced:z.boolean()}).strict(),req.body);
  const company=await Organization.findByIdAndUpdate(req.user.organizationId,{$set:{featureFlags:d}},{new:true}).lean();
@@ -199,13 +212,13 @@ router.patch('/team/:id/role',permit('owner','admin'),asyncRoute(async(req,res)=
  const d=parse(z.object({role:z.enum(assignableRoles)}),req.body);
  const user=await User.findOne({_id:req.params.id,organizationId:req.user.organizationId,role:{$ne:'owner'}});if(!user)bad('Employee not found or protected',404);
  if(req.user.role==='admin'&&(d.role==='admin'||user.role==='admin'))bad('Only owner can promote admins',403);
- user.role=d.role;user.sessionVersion=(user.sessionVersion||0)+1;await user.save();res.json({user:publicUser(user)});
+ user.role=d.role;user.sessionVersion=(user.sessionVersion||0)+1;await user.save();await invalidateAuthCache(user.id);res.json({user:publicUser(user)});
 }));
 router.patch('/team/:id/permissions',permit('owner','admin'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({canCreateProduct:z.boolean(),canCreateSupplier:z.boolean()}).strict(),req.body);
  const user=await User.findOne({_id:req.params.id,organizationId:req.user.organizationId,role:{$nin:['owner','admin']}});
  if(!user)bad('Employee not found or protected',404);
- user.permissions=d;await user.save();res.json({user:publicUser(user)});
+ user.permissions=d;await user.save();await invalidateAuthCache(user.id);res.json({user:publicUser(user)});
 }));
 const org=req=>req.user.organizationId;
 const list=(Model)=>asyncRoute(async(req,res)=>{const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));const limit=25;const filter={organizationId:org(req)};const q=typeof req.query.q==='string'?req.query.q.trim().slice(0,100):'';if(Model.modelName==='MaterialRequisition'&&req.query.open==='1'){filter.status={$in:['pending','partial','awaiting_procurement']};filter.$expr={$lt:[{$ifNull:['$issuedQuantity',0]},'$quantity']}}if(q){const fields=['name','sku','code','number','orderNumber','batchNumber','lotNumber','drawingNumber','employeeCode','manufacturerPartCode','revision','toolCode','internalCode'].filter(k=>Model.schema.path(k)?.instance==='String');const escaped=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(fields.length)filter.$or=fields.map(k=>({[k]:{$regex:escaped,$options:'i'}}));else filter._id=null;}const [items,total]=await Promise.all([Model.find(filter).sort({createdAt:-1}).skip((page-1)*limit).limit(limit).lean(),Model.countDocuments(filter)]);res.json({items,total,page,pages:Math.ceil(total/limit)})});
@@ -349,40 +362,114 @@ router.get('/jobworkorders/fulfillment',asyncRoute(async(req,res)=>{
  const movements=await JobWorkMovement.aggregate([{$match:{organizationId:org(req)}},{$group:{_id:{order:'$jobWorkOrderId',direction:'$direction'},quantity:{$sum:'$quantity'}}}]);
  res.json({items:orders.map(order=>{const get=direction=>movements.find(x=>String(x._id.order)===String(order._id)&&x._id.direction===direction)?.quantity||0;return {...order,inwardQuantity:get('inward'),sentQuantity:get('outward'),remainingQuantity:Math.max(0,order.orderedQuantity-get('outward'))}}),total:orders.length});
 }));
+// Consolidated, role-scoped bootstrap endpoint (replaces 40+ waterfall requests with 1 fast cached payload).
+router.get('/bootstrap',asyncRoute(async(req,res)=>{
+ const organizationId=org(req);
+ const role=req.user.role;
+ const canProd=req.user.permissions?.canCreateProduct===true;
+ const canSup=req.user.permissions?.canCreateSupplier===true;
+ const cacheKey=`boot:${role}:${canProd}:${canSup}`;
+ const payload=await cached(cacheKey,20,organizationId,async()=>{
+  const companyDoc=await Organization.findById(organizationId).lean();
+  const flags=companyDoc?.featureFlags||{};
+  const companyCopy=companyDoc?{...companyDoc}:null;
+  if(!['owner','admin'].includes(role)&&companyCopy)delete companyCopy.companyCode;
+  const out={company:{company:companyCopy}};
+  const jobs={};
+  const wrap=(Model,sort={createdAt:-1},limit=100)=>Model.find({organizationId}).sort(sort).limit(limit).lean().then(items=>({items,total:items.length}));
+  const isOwner=['owner','admin'].includes(role);
+  const isStore=isOwner||storeRoles.includes(role);
+  const isProd=isOwner||prodRoles.includes(role);
+  const isQual=isOwner||qualityRoles.includes(role);
+  const isFin=isOwner||financeRoles.includes(role);
+
+  if(isOwner)jobs.team=User.find({organizationId}).select('-passwordHash').lean().then(items=>({items,total:items.length}));
+  if(isStore||isProd||isQual||isFin||canProd)jobs.products=wrap(Product);
+  if(isStore||isFin)jobs.warehouses=wrap(Warehouse);
+  if(isStore||isFin||isQual||canSup)jobs.suppliers=wrap(Supplier);
+  if(isStore||isFin)jobs.customers=wrap(Customer);
+  if(isStore){
+   jobs.stock=Stock.find({organizationId}).populate('productId','name sku unit reorderPoint').populate('warehouseId','name code').sort({updatedAt:-1}).limit(500).lean().then(items=>({items}));
+   jobs.movements=Movement.find({organizationId}).populate('productId','name sku').populate('warehouseId','name code').sort({createdAt:-1}).limit(100).lean().then(items=>({items}));
+   jobs['purchase-orders']=wrap(PurchaseOrder);
+   jobs.dispatches=wrap(Dispatch);
+   if(flags.toolroom!==false){
+    jobs.toolitems=wrap(ToolItem);
+    jobs.toolbalances=ToolBalance.find({organizationId}).populate('toolId','name code category manufacturerCode reorderPoint unit').lean().then(items=>({items}));
+    jobs.toolmovements=wrap(ToolMovement);
+    jobs.toolregrinds=wrap(ToolRegrindBatch);
+   }
+   if(flags.jobWork!==false){jobs.jobworkorders=wrap(JobWorkOrder);jobs.jobworkmovements=wrap(JobWorkMovement);jobs.jobworkscrap=wrap(JobWorkScrap);}
+   if(flags.planningChain!==false){jobs.materialindents=wrap(MaterialIndent);jobs.materialissues=wrap(MaterialIssue);jobs['employees/options']=User.find({organizationId,role:{$ne:'viewer'},emailVerified:true}).select('name email role').lean().then(items=>({items}));}
+  }
+  if(isStore||isFin){
+   jobs['purchase-orders']=jobs['purchase-orders']||wrap(PurchaseOrder);
+   jobs.salesorders=wrap(SalesOrder);
+  }
+  if(isProd||isQual){
+   jobs.productionbatches=wrap(ProductionBatch);
+   jobs.drawings=wrap(Drawing);
+   jobs.materiallots=wrap(MaterialLot);
+   if(flags.productMasterTemplates!==false){jobs.processroutings=wrap(ProcessRouting);jobs.qctemplates=wrap(QCTemplate);}
+  }
+  if(isProd){
+   jobs.machines=wrap(Machine);
+   jobs.operators=wrap(Operator);
+   jobs.productionrecords=wrap(ProductionRecord);
+   jobs.salesorders=jobs.salesorders||wrap(SalesOrder);
+   if(flags.jobWork!==false)jobs.jobworkorders=jobs.jobworkorders||wrap(JobWorkOrder);
+   if(flags.planningChain!==false){jobs.materialrequisitions=wrap(MaterialRequisition);jobs.manufacturingboms=wrap(ManufacturingBOM);jobs.manufacturingworkorders=wrap(ManufacturingWorkOrder);}
+  }
+  if(isQual){
+   jobs.inspections=wrap(Inspection);
+  }
+
+  const keys=Object.keys(jobs);
+  const vals=await Promise.all(keys.map(k=>jobs[k].catch(()=>({items:[]}))));
+  keys.forEach((k,idx)=>{out[k]=vals[idx];});
+  return out;
+ });
+ res.json(payload);
+}));
+
 router.get('/dashboard',asyncRoute(async(req,res)=>{
  const organizationId=org(req);
- const [products,warehouses,suppliers,orders,stocks,movements]=await Promise.all([
- Product.countDocuments({organizationId,active:true}),Warehouse.countDocuments({organizationId}),Supplier.countDocuments({organizationId}),PurchaseOrder.countDocuments({organizationId,status:{$in:['draft','ordered','partial']}}),
- Stock.find({organizationId}).populate('productId','name sku reorderPoint').populate('warehouseId','name').lean(),Movement.find({organizationId}).sort({createdAt:-1}).limit(8).populate('productId','name').lean()
- ]);
- const lowStock=stocks.filter(x=>x.productId&&x.quantity<=x.productId.reorderPoint);
- res.json({products,warehouses,suppliers,openOrders:orders,totalUnits:stocks.reduce((n,x)=>n+x.quantity,0),lowStock, recentMovements:movements});
+ const data=await cached('dash:stock',20,organizationId,async()=>{
+  const [products,warehouses,suppliers,orders,stocks,movements]=await Promise.all([
+  Product.countDocuments({organizationId,active:true}),Warehouse.countDocuments({organizationId}),Supplier.countDocuments({organizationId}),PurchaseOrder.countDocuments({organizationId,status:{$in:['draft','ordered','partial']}}),
+  Stock.find({organizationId}).populate('productId','name sku reorderPoint').populate('warehouseId','name').lean(),Movement.find({organizationId}).sort({createdAt:-1}).limit(8).populate('productId','name').lean()
+  ]);
+  const lowStock=stocks.filter(x=>x.productId&&x.quantity<=x.productId.reorderPoint);
+  return {products,warehouses,suppliers,openOrders:orders,totalUnits:stocks.reduce((n,x)=>n+x.quantity,0),lowStock, recentMovements:movements};
+ });
+ res.json(data);
 }));
 
 // Role-scoped interactive ERP Dashboard data (Owner/Admin sees all; department roles see only their own section).
 router.get('/dashboard/erp',asyncRoute(async(req,res)=>{
  const organizationId=org(req);
  const role=req.user.role;
- const company=await Organization.findById(organizationId).select('featureFlags').lean();
- const flags=company?.featureFlags||{};
- const sections=[];
- if(['owner','admin'].includes(role)){
-  sections.push('production','hr','finance');
-  if(flags.toolroom!==false)sections.push('toolroom');
-  sections.push('pendingOrders');
- }else if(['hr_manager','hr_executive'].includes(role)){
-  sections.push('hr');
- }else if(['finance_manager','accountant'].includes(role)){
-  sections.push('finance');
- }else if(['production_manager','production_supervisor','production_user','quality_manager','qc_inspector'].includes(role)){
-  sections.push('production');
- }else if(['store_manager','store_supervisor','store_user'].includes(role)){
-  if(flags.toolroom!==false)sections.push('toolroom');
-  sections.push('pendingOrders');
- }
+ const payload=await cached(`dash:erp:${role}`,20,organizationId,async()=>{
+  const company=await Organization.findById(organizationId).select('featureFlags').lean();
+  const flags=company?.featureFlags||{};
+  const sections=[];
+  if(['owner','admin'].includes(role)){
+   sections.push('production','hr','finance');
+   if(flags.toolroom!==false)sections.push('toolroom');
+   sections.push('pendingOrders');
+  }else if(['hr_manager','hr_executive'].includes(role)){
+   sections.push('hr');
+  }else if(['finance_manager','accountant'].includes(role)){
+   sections.push('finance');
+  }else if(['production_manager','production_supervisor','production_user','quality_manager','qc_inspector'].includes(role)){
+   sections.push('production');
+  }else if(['store_manager','store_supervisor','store_user'].includes(role)){
+   if(flags.toolroom!==false)sections.push('toolroom');
+   sections.push('pendingOrders');
+  }
 
- const now=new Date();
- const todayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()));
+  const now=new Date();
+  const todayStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()));
  const todayStr=todayStart.toISOString().slice(0,10);
  const monthPrefix=todayStr.slice(0,7);
  const result={role,featureFlags:flags,sections};
@@ -598,7 +685,9 @@ router.get('/dashboard/erp',asyncRoute(async(req,res)=>{
   };
  }
 
- res.json(result);
+  return result;
+ });
+ res.json(payload);
 }));
 
 // FactoryOS-inspired production traceability: tenant ownership is checked for every reference.

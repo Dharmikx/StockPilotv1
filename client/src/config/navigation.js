@@ -294,21 +294,22 @@ export const MODULES = [
   { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
-const prodPages = ['Dashboard', 'HR & Admin', 'Products', 'Machines', 'Operators', 'Drawings', 'Product Master', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
-const storePages = ['Dashboard', 'HR & Admin', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'];
+const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Work Orders'];
+const storePages = ['Dashboard', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
+const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Material Lots', 'Inspections'];
 
 // Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
 export const ROLE_ALLOWED_PAGES = {
   production_manager: prodPages,
   production_supervisor: prodPages,
   production_user: prodPages,
-  quality_manager: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Product Master', 'Material Lots', 'Production Batches', 'Production Records', 'Inspections', 'Material Requisitions'],
-  qc_inspector: ['Dashboard', 'HR & Admin', 'Products', 'Drawings', 'Material Lots', 'Production Batches', 'Inspections', 'Material Requisitions'],
+  quality_manager: qualityPages,
+  qc_inspector: ['Dashboard', 'Drawings', 'Material Lots', 'Inspections'],
   store_manager: storePages,
   store_supervisor: storePages,
   store_user: storePages,
-  finance_manager: ['Dashboard', 'Finance & Tally', 'HR & Admin', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  accountant: ['Dashboard', 'Finance & Tally', 'HR & Admin', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  finance_manager: ['Dashboard', 'Finance & Tally', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  accountant: ['Dashboard', 'Finance & Tally', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
   hr_manager: ['Dashboard', 'HR & Admin'],
   hr_executive: ['Dashboard', 'HR & Admin'],
   worker: [],
@@ -336,13 +337,7 @@ export function isModuleVisible(mod, user, featureFlags = {}) {
     (mod.page === 'Suppliers' && user.permissions?.canCreateSupplier) ||
     (mod.page === 'Products' && user.permissions?.canCreateProduct);
 
-  if (!hasPage) return false;
-
-  // Non-HR department employees only see self-service HR modules
-  if (mod.page === 'HR & Admin' && !HR_ADMIN_ROLES.includes(user.role)) {
-    return ['HR:attendance', 'HR:leaves', 'HR:payroll', 'HR:expenses', 'HR:notices'].includes(mod.id);
-  }
-  return true;
+  return hasPage;
 }
 
 export const ROLE_LABELS = {

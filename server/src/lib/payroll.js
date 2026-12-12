@@ -1,4 +1,5 @@
 import { roundMoney } from './accounting.js';
+import { cached } from './cache.js';
 
 export const DEFAULT_SHIFTS = [
   { name: 'Day Shift', code: 'DAY', startTime: '09:00', endTime: '18:00', workHours: 8, overtimeMultiplier: 1.5 },
@@ -82,12 +83,14 @@ export function calculatePayslip({
   attendanceRecords = [],
   approvedLeaves = [],
   holidaysCount = 0,
-  workingDays = 26,
+  holidayDates = [],
+  workingDays = null,
   bonus = 0,
   otherDeduction = 0,
   activeAdvance = null,
 }) {
-  const safeWorkingDays = Math.max(1, Number(workingDays || 26));
+  const daysInMonth = month && year ? new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate() : 26;
+  const safeWorkingDays = Math.max(1, Number(workingDays || daysInMonth));
   const salary = employee.salaryStructure || {};
 
   // Check employment eligibility against payroll month/year and dateOfJoining
@@ -143,8 +146,14 @@ export function calculatePayslip({
   }
 
   const hasAttendance = validAttendance.length > 0;
+  const markedDates = new Set(validAttendance.map((a) => a.date).filter(Boolean));
+  const eligibleHolidays =
+    holidayDates && holidayDates.length > 0
+      ? holidayDates.filter((d) => (!dojStr || d >= dojStr) && !markedDates.has(d)).length
+      : holidaysCount;
+
   const effectivePresent = hasAttendance
-    ? Math.min(eligibleWorkingDays, presentDays + holidaysCount)
+    ? Math.min(eligibleWorkingDays, presentDays + eligibleHolidays)
     : Math.max(0, eligibleWorkingDays - paidLeaveDays - lopLeaveDays);
   const paidDays = Math.min(eligibleWorkingDays, Math.max(0, effectivePresent + paidLeaveDays));
   const lopDays = hasAttendance
@@ -293,14 +302,17 @@ export function computeAccruedPayrollToDate({
 }
 
 export async function ensureHRDefaults(organizationId, { Shift, Department }) {
-  const [shiftCount, deptCount] = await Promise.all([
-    Shift.countDocuments({ organizationId }),
-    Department.countDocuments({ organizationId }),
-  ]);
-  if (shiftCount === 0) {
-    await Shift.insertMany(DEFAULT_SHIFTS.map((s) => ({ ...s, organizationId })), { ordered: false }).catch(() => {});
-  }
-  if (deptCount === 0) {
-    await Department.insertMany(DEFAULT_DEPARTMENTS.map((d) => ({ ...d, organizationId })), { ordered: false }).catch(() => {});
-  }
+  return cached('hr:defaults', 600, organizationId, async () => {
+    const [shiftCount, deptCount] = await Promise.all([
+      Shift.countDocuments({ organizationId }),
+      Department.countDocuments({ organizationId }),
+    ]);
+    if (shiftCount === 0) {
+      await Shift.insertMany(DEFAULT_SHIFTS.map((s) => ({ ...s, organizationId })), { ordered: false }).catch(() => {});
+    }
+    if (deptCount === 0) {
+      await Department.insertMany(DEFAULT_DEPARTMENTS.map((d) => ({ ...d, organizationId })), { ordered: false }).catch(() => {});
+    }
+    return true;
+  });
 }

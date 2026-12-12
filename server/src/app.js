@@ -2,6 +2,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import helmet from "helmet";
+import compression from "compression";
 import rateLimit from "express-rate-limit";
 import { isIP } from "node:net";
 
@@ -15,6 +16,7 @@ if (process.env.VERCEL) {
   app.set("trust proxy", 1);
 }
 app.use(helmet());
+app.use(compression({ threshold: 512 }));
 
 // Read the exact origins configured by the deployment environment.
 // src/app.js mein getConfiguredOrigins() ko isse replace karo:

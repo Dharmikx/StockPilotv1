@@ -227,3 +227,6 @@ export const Voucher = model(
 );
 Voucher.schema.index({ organizationId: 1, voucherType: 1, voucherNumber: 1 }, { unique: true });
 Voucher.schema.index({ organizationId: 1, date: -1 });
+Voucher.schema.index({ organizationId: 1, status: 1, date: -1 });
+Ledger.schema.index({ organizationId: 1, groupId: 1 });
+CostCentre.schema.index({ organizationId: 1 });

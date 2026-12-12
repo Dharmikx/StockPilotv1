@@ -451,3 +451,10 @@ export const AdminTicket = model(
   ),
 );
 AdminTicket.schema.index({ organizationId: 1, ticketNumber: 1 }, { unique: true });
+Employee.schema.index({ organizationId: 1, status: 1 });
+Employee.schema.index({ organizationId: 1, userId: 1 });
+Attendance.schema.index({ organizationId: 1, date: -1 });
+LeaveRequest.schema.index({ organizationId: 1, status: 1, fromDate: 1 });
+LeaveRequest.schema.index({ organizationId: 1, employeeId: 1, createdAt: -1 });
+PayrollRun.schema.index({ organizationId: 1, year: -1, month: -1 });
+Announcement.schema.index({ organizationId: 1, pinned: -1, createdAt: -1 });

@@ -55,7 +55,6 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
   const [attDate, setAttDate] = useState(todayISO());
   const [payMonth, setPayMonth] = useState(new Date().getMonth() + 1);
   const [payYear, setPayYear] = useState(new Date().getFullYear());
-  const [payWorkingDays, setPayWorkingDays] = useState(26);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [notice, setNotice] = useState('');
@@ -765,16 +764,18 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
               onSubmit={(e) => {
                 e.preventDefault();
                 runAction(
-                  () => request('/hr/payroll/run', 'POST', { month: Number(payMonth), year: Number(payYear), workingDays: Number(payWorkingDays) }),
+                  () => request('/hr/payroll/run', 'POST', { month: Number(payMonth), year: Number(payYear) }),
                   `Payroll computed for ${payMonth}/${payYear}.`,
                 );
               }}
             >
-              <h3>Run Monthly Payroll (Attendance + Overtime + PF/ESI/PT/TDS + Advance Recovery)</h3>
+              <h3>Run Monthly Payroll (Auto Month Days + Plant Holidays + Attendance + CL/SL/EL + Overtime)</h3>
+              <p className="muted" style={{ marginBottom: 10 }}>
+                Automatically adds all General Holidays from the Plant Holiday Calendar (for joined employees), present days, paid leaves, and overtime.
+              </p>
               <div className="form-grid">
                 <label>Month<input type="number" min="1" max="12" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} /></label>
                 <label>Year<input type="number" min="2020" max="2100" value={payYear} onChange={(e) => setPayYear(e.target.value)} /></label>
-                <label>Working Days in Month<input type="number" min="1" max="31" value={payWorkingDays} onChange={(e) => setPayWorkingDays(e.target.value)} /></label>
               </div>
               <button className="primary" disabled={busy}>Compute Monthly Payroll</button>
             </form>
@@ -797,7 +798,7 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
                     company={company}
                     filename={`payroll-${run.year}-${String(run.month).padStart(2, '0')}`}
                     title={`Monthly Payroll Register — ${String(run.month).padStart(2, '0')}/${run.year}`}
-                    subtitle={`Status: ${run.status} | Working Days: ${run.workingDays || 26}`}
+                    subtitle={`Status: ${run.status} | Month Basis: ${run.items?.[0]?.workingDays || new Date(run.year, run.month, 0).getDate()} days`}
                     sheetName="Payroll"
                     orientation="landscape"
                     headers={['Code', 'Employee', 'Department', 'Paid Days', 'LOP Days', 'OT Hrs', 'OT Pay', 'Basic', 'HRA', 'Gross Pay', 'PF', 'ESI', 'PT', 'TDS', 'Adv Recovery', 'Total Deductions', 'Net Pay']}

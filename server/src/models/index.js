@@ -113,6 +113,18 @@ ManufacturingWorkOrder.schema.index({organizationId:1,number:1},{unique:true});
 // Scrap title transfers must be explicit; no automatic ownership transfer on machining.
 export const JobWorkScrap=model('JobWorkScrap',new Schema({...org,jobWorkOrderId:ref('JobWorkOrder'),batchId:{type:Schema.Types.ObjectId,ref:'ProductionBatch',default:null},materialDescription:str,quantity:{type:Number,min:0,required:true},unit:{type:String,enum:['kg','pcs','gram','meter'],required:true},source:{type:String,enum:['chips','offcuts','rejected_parts','other'],required:true},ownership:{type:String,enum:['customer','factory'],default:'customer'},agreementReference:{type:String,default:''},disposition:{type:String,enum:['held','sold','recycled','disposed','returned'],default:'held'},notes:{type:String,default:''},recordedBy:ref('User')},opts));
 JobWorkScrap.schema.index({organizationId:1,jobWorkOrderId:1,createdAt:-1});
+User.schema.index({organizationId:1,role:1});
+Supplier.schema.index({organizationId:1,createdAt:-1});
+Customer.schema.index({organizationId:1,createdAt:-1});
+Product.schema.index({organizationId:1,active:1,category:1});
+PurchaseOrder.schema.index({organizationId:1,status:1,createdAt:-1});
+SalesOrder.schema.index({organizationId:1,status:1,createdAt:-1});
+JobWorkOrder.schema.index({organizationId:1,status:1,createdAt:-1});
+ProductionBatch.schema.index({organizationId:1,status:1,createdAt:-1});
+ProductionRecord.schema.index({organizationId:1,batchId:1,createdAt:-1});
+Inspection.schema.index({organizationId:1,batchId:1,overallResult:1});
+MaterialLot.schema.index({organizationId:1,qcStatus:1});
+AuditLog.schema.index({organizationId:1,createdAt:-1});
 
 export * from './finance.js';
 export * from './hr.js';

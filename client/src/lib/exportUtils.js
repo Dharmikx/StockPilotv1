@@ -1,6 +1,10 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+async function getPdfLibs() {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
+  return { jsPDF, autoTable };
+}
 
 const fmtNum = (n) =>
   new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n || 0));
@@ -129,7 +133,8 @@ export function exportToCSV(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
-export function exportToExcel(filename, sheetName, headers, rows) {
+export async function exportToExcel(filename, sheetName, headers, rows) {
+  const XLSX = await import('xlsx');
   const aoa = [headers, ...rows];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = headers.map((h, i) => {
@@ -141,7 +146,7 @@ export function exportToExcel(filename, sheetName, headers, rows) {
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-export function exportTablePDF({
+export async function exportTablePDF({
   filename,
   title,
   subtitle = '',
@@ -152,6 +157,7 @@ export function exportTablePDF({
   mode = 'download',
   footerNote,
 }) {
+  const { jsPDF, autoTable } = await getPdfLibs();
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   drawCompanyBanner(doc, {
     company,
@@ -173,7 +179,8 @@ export function exportTablePDF({
   outputPDF(doc, filename, mode);
 }
 
-export function generateTaxInvoicePDF({ voucher, company, partyLedger, mode = 'download' }) {
+export async function generateTaxInvoicePDF({ voucher, company, partyLedger, mode = 'download' }) {
+  const { jsPDF, autoTable } = await getPdfLibs();
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const titleMap = {
@@ -343,7 +350,8 @@ export function generateTaxInvoicePDF({ voucher, company, partyLedger, mode = 'd
   outputPDF(doc, `${voucher.voucherType.replaceAll(' ', '_')}_${voucher.voucherNumber}`, mode);
 }
 
-export function generatePayslipPDF({ run, item, company, employee, mode = 'download' }) {
+export async function generatePayslipPDF({ run, item, company, employee, mode = 'download' }) {
+  const { jsPDF, autoTable } = await getPdfLibs();
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const periodLabel = `${String(run.month).padStart(2, '0')}/${run.year}`;

@@ -489,7 +489,7 @@ router.post('/payroll/run', canHR, asyncRoute(async (req, res) => {
   const d = parse(z.object({
     month: z.number().int().min(1).max(12),
     year: z.number().int().min(2020).max(2100),
-    workingDays: z.number().int().min(1).max(31).default(26),
+    workingDays: z.number().int().min(1).max(31).optional(),
     bonuses: z.record(z.number().min(0)).optional().default({}),
   }), req.body);
 
@@ -502,24 +502,24 @@ router.post('/payroll/run', canHR, asyncRoute(async (req, res) => {
     Employee.find({ organizationId, status: { $in: ['active', 'probation', 'on_notice'] } }).lean(),
     Attendance.find({ organizationId, date: { $regex: `^${prefix}` } }).lean(),
     LeaveRequest.find({ organizationId, status: 'approved', fromDate: { $regex: `^${prefix}` } }).lean(),
-    Holiday.countDocuments({ organizationId, date: { $regex: `^${prefix}` } }),
+    Holiday.find({ organizationId, date: { $regex: `^${prefix}` } }).select('date').lean(),
     EmployeeAdvance.find({ organizationId, status: { $in: ['approved', 'repaying'] } }).lean(),
   ]);
 
   if (!employees.length) bad('Add employees before running payroll', 422);
 
+  const holidayDates = holidays.map((h) => h.date);
   const items = employees.map((emp) => {
     const empAtt = attendance.filter((a) => String(a.employeeId) === String(emp._id));
     const empLeaves = leaves.filter((l) => String(l.employeeId) === String(emp._id));
     const adv = advances.find((a) => String(a.employeeId) === String(emp._id));
-    if (d.dateOfJoining) d.dateOfJoining = new Date(d.dateOfJoining);
     return calculatePayslip({
       employee: emp,
       month: d.month,
       year: d.year,
       attendanceRecords: empAtt,
       approvedLeaves: empLeaves,
-      holidaysCount: holidays,
+      holidayDates,
       workingDays: d.workingDays,
       bonus: d.bonuses[String(emp._id)] || 0,
       activeAdvance: adv || null,

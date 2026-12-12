@@ -157,3 +157,30 @@ test('accrued payroll to date reflects elapsed month days and excludes future jo
   assert.equal(accrued, 12000);
 });
 
+test('payroll automatically adds plant holiday days and uses calendar month days when workingDays omitted', () => {
+  const emp = {
+    _id: 'emp_hol',
+    employeeCode: 'EMP-201',
+    name: 'Holiday Test',
+    dateOfJoining: new Date('2026-01-01T00:00:00Z'),
+    salaryStructure: { basic: 31000, hra: 0, conveyance: 0, specialAllowance: 0, pfEmployeePercent: 0, esiEmployeePercent: 0, professionalTax: 0, tdsMonthly: 0 },
+  };
+  const augAttendance = Array.from({ length: 24 }, (_, i) => ({
+    date: `2026-08-${String(i + 1).padStart(2, '0')}`,
+    status: 'present',
+    overtimeHours: 0,
+  }));
+  // 2026-08-15 is already in augAttendance above; 2026-08-28 is NOT marked in attendance => +1 holiday auto-credited
+  const slip = calculatePayslip({
+    employee: emp,
+    month: 8,
+    year: 2026,
+    attendanceRecords: augAttendance,
+    approvedLeaves: [{ leaveType: 'cl', days: 1, fromDate: '2026-08-29' }],
+    holidayDates: ['2026-08-15', '2026-08-28'],
+  });
+  assert.equal(slip.workingDays, 31);
+  assert.equal(slip.paidDays, 26); // 24 present + 1 un-marked holiday (Aug 28) + 1 CL
+  assert.equal(slip.grossPay, 26000);
+});
+

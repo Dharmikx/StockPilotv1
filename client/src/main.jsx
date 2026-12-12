@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Boxes,
@@ -20,10 +20,6 @@ import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } fr
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import ExportBar from './components/ExportBar.jsx';
-import FinanceSuite from './pages/FinanceSuite.jsx';
-import HRAdminSuite from './pages/HRAdminSuite.jsx';
-import WorkerPortal from './pages/WorkerPortal.jsx';
-import DashboardHub from './pages/DashboardHub.jsx';
 import {
   ReceivingForm,
   ManufacturingPage,
@@ -35,6 +31,11 @@ import {
   PlanningPage,
   itemCategories,
 } from './pages/ExistingModules.jsx';
+
+const FinanceSuite = React.lazy(() => import('./pages/FinanceSuite.jsx'));
+const HRAdminSuite = React.lazy(() => import('./pages/HRAdminSuite.jsx'));
+const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
+const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
@@ -100,22 +101,8 @@ function App() {
         setData((prev) => ({ ...prev, company: companyRes }));
         return;
       }
-      const endpoints = [
-        'dashboard', 'products', 'warehouses', 'suppliers', 'stock', 'movements', 'purchase-orders',
-        'operators', 'company', 'team', 'customers', 'machines', 'materiallots', 'drawings',
-        'salesorders', 'jobworkorders', 'jobworkmovements', 'productionbatches', 'productionrecords',
-        'inspections', 'dispatches', 'processroutings', 'qctemplates', 'setupexecutions',
-        'setuptransfers', 'setupreworks', 'dispatch-readiness', 'toolitems', 'toolbalances',
-        'toolmovements', 'toolregrinds', 'salesorders/fulfillment', 'jobworkorders/fulfillment',
-        'materialrequisitions', 'materialindents', 'materialissues', 'manufacturingboms',
-        'manufacturingworkorders', 'jobworkscrap', 'employees/options', 'procurement/requirements',
-      ];
-      for (let i = 0; i < endpoints.length; i += 6) {
-        const results = await Promise.all(
-          endpoints.slice(i, i + 6).map((x) => request('/' + x).then((v) => [x, v]).catch(() => [x, {}])),
-        );
-        setData((prev) => ({ ...prev, ...Object.fromEntries(results) }));
-      }
+      const bootPayload = await request('/bootstrap');
+      setData((prev) => ({ ...prev, ...bootPayload }));
     } catch (e) {
       setError(e.message);
     }
@@ -189,7 +176,35 @@ function App() {
   const featureFlags = data.company?.company?.featureFlags || {};
   const visibleModules = useMemo(() => MODULES.filter((m) => isModuleVisible(m, user, featureFlags)), [user, featureFlags]);
 
+  // Strict route guard: never allow a user onto a module not permitted for their role or disabled in Settings.
+  useEffect(() => {
+    if (!user || user.role === 'worker') return;
+    if (page !== 'Dashboard' && !visibleModules.some((m) => m.page === page)) {
+      setPage('Dashboard');
+    }
+  }, [user, page, visibleModules]);
+
+  // On-demand lazy fetch for heavy computed views only when visited.
+  useEffect(() => {
+    if (!user || user.role === 'worker') return;
+    const extraMap = {
+      Dashboard: ['owner', 'admin', 'store_manager', 'store_supervisor', 'store_user'].includes(user.role) ? 'dashboard' : null,
+      'Sales Orders': 'salesorders/fulfillment',
+      'Job Work Orders': 'jobworkorders/fulfillment',
+      'Procurement Planning': 'procurement/requirements',
+      Dispatches: 'dispatch-readiness',
+      'Setup Operations': 'dispatch-readiness',
+    };
+    const ep = extraMap[page];
+    if (ep) {
+      request('/' + ep)
+        .then((res) => setData((prev) => ({ ...prev, [ep]: res })))
+        .catch(() => {});
+    }
+  }, [user, page]);
+
   function openModule(mod) {
+    if (!visibleModules.some((m) => m.page === mod.page)) return;
     setPage(mod.page);
     if (mod.page === 'Finance & Tally' && mod.subTab) setFinanceTab(mod.subTab);
     if (mod.page === 'HR & Admin' && mod.subTab) setHrTab(mod.subTab);
@@ -323,14 +338,19 @@ function App() {
               </button>
             </div>
           </header>
-          <WorkerPortal request={request} user={user} company={data.company?.company} />
+          <Suspense fallback={<section className="panel"><div className="skeleton" style={{ height: 220 }} /></section>}>
+            <WorkerPortal request={request} user={user} company={data.company?.company} />
+          </Suspense>
           <footer>StockPilot Worker Self-Service Portal</footer>
         </main>
       </div>
     );
   }
   const isStore = ['store_user', 'store_supervisor', 'store_manager'].includes(user.role);
-  const notificationPage = (n) => (n.kind === 'requisition' && isStore ? 'Material Issues' : n.targetPage);
+  const notificationPage = (n) => {
+    const raw = n.kind === 'requisition' && isStore ? 'Material Issues' : n.targetPage;
+    return visibleModules.some((m) => m.page === raw) ? raw : 'Dashboard';
+  };
   const unread = inbox.filter((n) => !n.readAt).length;
   async function markRead(n) {
     try {
@@ -572,6 +592,7 @@ function App() {
 
         {error && <div className="error banner" onClick={() => setError('')}>{error} <span>×</span></div>}
 
+        <Suspense fallback={<section className="panel"><div className="skeleton" style={{ height: 280 }} /></section>}>
         {page === 'Dashboard' && (
           <DashboardHub
             user={user}
@@ -592,6 +613,7 @@ function App() {
         {page === 'HR & Admin' && (
           <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} featureFlags={featureFlags} company={data.company?.company} />
         )}
+        </Suspense>
 
         {fields[page] && (
           <>

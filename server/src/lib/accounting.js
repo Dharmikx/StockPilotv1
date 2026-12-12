@@ -1,3 +1,5 @@
+import { cached } from './cache.js';
+
 export const roundMoney = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 
 export const DEFAULT_TALLY_GROUPS = [
@@ -365,146 +367,152 @@ export function computeBillOutstandings({ ledgers, groups, vouchers, asOfDate = 
 }
 
 export async function ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre }) {
-  const existingGroups = await AccountGroup.find({ organizationId }).lean();
-  if (existingGroups.length > 0) return existingGroups;
+  return cached('tally:defaults', 300, organizationId, async () => {
+    const existingGroups = await AccountGroup.find({ organizationId }).lean();
+    if (existingGroups.length > 0) return existingGroups;
 
-  const groups = await AccountGroup.insertMany(
-    DEFAULT_TALLY_GROUPS.map((g) => ({ ...g, organizationId })),
-    { ordered: false },
-  ).catch(() => AccountGroup.find({ organizationId }).lean());
-
-  const groupMap = new Map(groups.map((g) => [g.name, g._id]));
-  const ledgerDocs = DEFAULT_TALLY_LEDGERS.filter((l) => groupMap.has(l.groupName)).map((l) => ({
-    organizationId,
-    name: l.name,
-    groupId: groupMap.get(l.groupName),
-    openingBalance: 0,
-    openingType: l.openingType,
-    taxType: l.taxType || 'none',
-    taxRate: l.taxRate || 0,
-    tdsSection: l.tdsSection || '',
-  }));
-
-  if (ledgerDocs.length) {
-    await Ledger.insertMany(ledgerDocs, { ordered: false }).catch(() => {});
-  }
-
-  await Currency.updateOne(
-    { organizationId, code: 'INR' },
-    { $setOnInsert: { organizationId, code: 'INR', symbol: '₹', name: 'Indian Rupee', exchangeRate: 1, isBase: true } },
-    { upsert: true },
-  ).catch(() => {});
-
-  const cat = await CostCategory.findOneAndUpdate(
-    { organizationId, name: 'Departments' },
-    { $setOnInsert: { organizationId, name: 'Departments', allocateRevenue: true } },
-    { upsert: true, new: true },
-  ).catch(() => null);
-
-  if (cat) {
-    await CostCentre.insertMany(
-      ['Production', 'Quality Control', 'Store & Logistics', 'Administration', 'Toolroom'].map((name) => ({
-        organizationId,
-        name,
-        categoryId: cat._id,
-      })),
+    const groups = await AccountGroup.insertMany(
+      DEFAULT_TALLY_GROUPS.map((g) => ({ ...g, organizationId })),
       { ordered: false },
-    ).catch(() => {});
-  }
+    ).catch(() => AccountGroup.find({ organizationId }).lean());
 
-  return groups;
+    const groupMap = new Map(groups.map((g) => [g.name, g._id]));
+    const ledgerDocs = DEFAULT_TALLY_LEDGERS.filter((l) => groupMap.has(l.groupName)).map((l) => ({
+      organizationId,
+      name: l.name,
+      groupId: groupMap.get(l.groupName),
+      openingBalance: 0,
+      openingType: l.openingType,
+      taxType: l.taxType || 'none',
+      taxRate: l.taxRate || 0,
+      tdsSection: l.tdsSection || '',
+    }));
+
+    if (ledgerDocs.length) {
+      await Ledger.insertMany(ledgerDocs, { ordered: false }).catch(() => {});
+    }
+
+    await Currency.updateOne(
+      { organizationId, code: 'INR' },
+      { $setOnInsert: { organizationId, code: 'INR', symbol: '₹', name: 'Indian Rupee', exchangeRate: 1, isBase: true } },
+      { upsert: true },
+    ).catch(() => {});
+
+    const cat = await CostCategory.findOneAndUpdate(
+      { organizationId, name: 'Departments' },
+      { $setOnInsert: { organizationId, name: 'Departments', allocateRevenue: true } },
+      { upsert: true, new: true },
+    ).catch(() => null);
+
+    if (cat) {
+      await CostCentre.insertMany(
+        ['Production', 'Quality Control', 'Store & Logistics', 'Administration', 'Toolroom'].map((name) => ({
+          organizationId,
+          name,
+          categoryId: cat._id,
+        })),
+        { ordered: false },
+      ).catch(() => {});
+    }
+
+    return groups;
+  });
 }
 
-export async function syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier }) {
-  await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
-  const [debtorGroup, creditorGroup, customers, suppliers, existing] = await Promise.all([
-    AccountGroup.findOne({ organizationId, name: 'Sundry Debtors' }).lean(),
-    AccountGroup.findOne({ organizationId, name: 'Sundry Creditors' }).lean(),
-    Customer.find({ organizationId }).lean(),
-    Supplier.find({ organizationId }).lean(),
-    Ledger.find({ organizationId }).lean(),
-  ]);
+export async function syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier }, force = false) {
+  const runSync = async () => {
+    await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
+    const [debtorGroup, creditorGroup, customers, suppliers, existing] = await Promise.all([
+      AccountGroup.findOne({ organizationId, name: 'Sundry Debtors' }).lean(),
+      AccountGroup.findOne({ organizationId, name: 'Sundry Creditors' }).lean(),
+      Customer.find({ organizationId }).lean(),
+      Supplier.find({ organizationId }).lean(),
+      Ledger.find({ organizationId }).lean(),
+    ]);
 
-  const created = [];
-  if (debtorGroup) {
-    for (const c of customers) {
-      const match = existing.find(
-        (l) => (l.customerId && String(l.customerId) === String(c._id)) || l.name.toLowerCase() === c.name.trim().toLowerCase(),
-      );
-      if (match) {
-        if ((!match.customerId || (!match.gstin && c.gstin) || (!match.state && c.state))) {
-          await Ledger.updateOne(
-            { _id: match._id },
-            {
-              $set: {
-                customerId: match.customerId || c._id,
-                partyType: match.partyType === 'none' ? 'customer' : match.partyType,
-                gstin: match.gstin || c.gstin || '',
-                state: match.state || c.state || '',
+    const created = [];
+    if (debtorGroup) {
+      for (const c of customers) {
+        const match = existing.find(
+          (l) => (l.customerId && String(l.customerId) === String(c._id)) || l.name.toLowerCase() === c.name.trim().toLowerCase(),
+        );
+        if (match) {
+          if (!match.customerId || (!match.gstin && c.gstin) || (!match.state && c.state)) {
+            await Ledger.updateOne(
+              { _id: match._id },
+              {
+                $set: {
+                  customerId: match.customerId || c._id,
+                  partyType: match.partyType === 'none' ? 'customer' : match.partyType,
+                  gstin: match.gstin || c.gstin || '',
+                  state: match.state || c.state || '',
+                },
               },
-            },
-          ).catch(() => {});
+            ).catch(() => {});
+          }
+          continue;
         }
-        continue;
-      }
-      const doc = await Ledger.create({
-        organizationId,
-        name: c.name,
-        alias: c.customerCode || '',
-        groupId: debtorGroup._id,
-        openingType: 'Dr',
-        gstin: c.gstin || '',
-        state: c.state || '',
-        gstRegistrationType: c.gstin ? 'Regular' : 'Unregistered',
-        maintainBillByBill: true,
-        partyType: 'customer',
-        customerId: c._id,
-      }).catch(() => null);
-      if (doc) {
-        existing.push(doc);
-        created.push(doc);
+        const doc = await Ledger.create({
+          organizationId,
+          name: c.name,
+          alias: c.customerCode || '',
+          groupId: debtorGroup._id,
+          openingType: 'Dr',
+          gstin: c.gstin || '',
+          state: c.state || '',
+          gstRegistrationType: c.gstin ? 'Regular' : 'Unregistered',
+          maintainBillByBill: true,
+          partyType: 'customer',
+          customerId: c._id,
+        }).catch(() => null);
+        if (doc) {
+          existing.push(doc);
+          created.push(doc);
+        }
       }
     }
-  }
 
-  if (creditorGroup) {
-    for (const s of suppliers) {
-      const match = existing.find(
-        (l) => (l.supplierId && String(l.supplierId) === String(s._id)) || l.name.toLowerCase() === s.name.trim().toLowerCase(),
-      );
-      if (match) {
-        if ((!match.supplierId || (!match.gstin && s.gstin) || (!match.state && s.state))) {
-          await Ledger.updateOne(
-            { _id: match._id },
-            {
-              $set: {
-                supplierId: match.supplierId || s._id,
-                partyType: match.partyType === 'none' ? 'supplier' : match.partyType,
-                gstin: match.gstin || s.gstin || '',
-                state: match.state || s.state || '',
+    if (creditorGroup) {
+      for (const s of suppliers) {
+        const match = existing.find(
+          (l) => (l.supplierId && String(l.supplierId) === String(s._id)) || l.name.toLowerCase() === s.name.trim().toLowerCase(),
+        );
+        if (match) {
+          if (!match.supplierId || (!match.gstin && s.gstin) || (!match.state && s.state)) {
+            await Ledger.updateOne(
+              { _id: match._id },
+              {
+                $set: {
+                  supplierId: match.supplierId || s._id,
+                  partyType: match.partyType === 'none' ? 'supplier' : match.partyType,
+                  gstin: match.gstin || s.gstin || '',
+                  state: match.state || s.state || '',
+                },
               },
-            },
-          ).catch(() => {});
+            ).catch(() => {});
+          }
+          continue;
         }
-        continue;
-      }
-      const doc = await Ledger.create({
-        organizationId,
-        name: s.name,
-        groupId: creditorGroup._id,
-        openingType: 'Cr',
-        gstin: s.gstin || '',
-        state: s.state || '',
-        gstRegistrationType: s.gstin ? 'Regular' : 'Unregistered',
-        maintainBillByBill: true,
-        partyType: 'supplier',
-        supplierId: s._id,
-      }).catch(() => null);
-      if (doc) {
-        existing.push(doc);
-        created.push(doc);
+        const doc = await Ledger.create({
+          organizationId,
+          name: s.name,
+          groupId: creditorGroup._id,
+          openingType: 'Cr',
+          gstin: s.gstin || '',
+          state: s.state || '',
+          gstRegistrationType: s.gstin ? 'Regular' : 'Unregistered',
+          maintainBillByBill: true,
+          partyType: 'supplier',
+          supplierId: s._id,
+        }).catch(() => null);
+        if (doc) {
+          existing.push(doc);
+          created.push(doc);
+        }
       }
     }
-  }
-  return created;
+    return created;
+  };
+  if (force) return runSync();
+  return cached('tally:partiesSynced', 180, organizationId, runSync);
 }
