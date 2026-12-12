@@ -12,9 +12,13 @@ import {
   RefreshCw,
   Plus,
   CheckCircle2,
+  Download,
+  Printer,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import SearchSelect from '../components/SearchSelect.jsx';
+import ExportBar from '../components/ExportBar.jsx';
+import { generatePayslipPDF } from '../lib/exportUtils.js';
 
 const money = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
@@ -33,7 +37,7 @@ const HR_TABS = [
   { id: 'notices', label: 'Notices & Helpdesk', icon: Megaphone, selfService: true },
 ];
 
-export default function HRAdminSuite({ activeTab = 'overview', onTabChange, request, featureFlags = {} }) {
+export default function HRAdminSuite({ activeTab = 'overview', onTabChange, request, featureFlags = {}, company = null }) {
   const [tab, setTab] = useState(activeTab);
   const [boot, setBoot] = useState(null);
   const [appUsers, setAppUsers] = useState([]);
@@ -363,7 +367,34 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
           </form>
 
           <section className="panel">
-            <h3>Staff Roster &amp; Reporting Hierarchy</h3>
+            <div className="section-heading">
+              <h3>Staff Roster &amp; Reporting Hierarchy ({employees.length})</h3>
+              <ExportBar
+                compact
+                company={company}
+                filename="employee-roster"
+                title="Employee Directory & Salary Structure"
+                sheetName="Employees"
+                headers={['Code', 'Name', 'Department', 'Designation', 'Manager', 'Email', 'Phone', 'Joining Date', 'Monthly Gross', 'Status']}
+                rows={employees.map((e) => {
+                  const s = e.salaryStructure || {};
+                  const gross = (s.basic || 0) + (s.hra || 0) + (s.conveyance || 0) + (s.specialAllowance || 0);
+                  return [
+                    e.employeeCode,
+                    e.name,
+                    e.department,
+                    e.designation,
+                    e.reportingManagerId?.name || '',
+                    e.email || '',
+                    e.phone || '',
+                    e.dateOfJoining ? new Date(e.dateOfJoining).toLocaleDateString('en-IN') : '',
+                    gross,
+                    e.status,
+                  ];
+                })}
+                orientation="landscape"
+              />
+            </div>
             <div className="tablewrap">
               <table>
                 <thead>
@@ -534,7 +565,30 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
               </form>
             )}
 
-            <div className="tablewrap" style={{ marginTop: 14 }}>
+            <div className="section-heading" style={{ marginTop: 14 }}>
+              <h4>Attendance Log ({attDate})</h4>
+              <ExportBar
+                compact
+                company={company}
+                filename={`attendance-${attDate}`}
+                title="Daily Attendance & Overtime Register"
+                subtitle={`Date: ${attDate}`}
+                sheetName="Attendance"
+                headers={['Date', 'Code', 'Employee', 'Shift', 'Status', 'Check In', 'Check Out', 'OT Hours']}
+                rows={attendance.map((a) => [
+                  a.date,
+                  a.employeeId?.employeeCode || '',
+                  a.employeeId?.name || '',
+                  a.shiftId?.name || 'Default',
+                  a.status,
+                  a.checkIn || '',
+                  a.checkOut || '',
+                  a.overtimeHours || 0,
+                ])}
+              />
+            </div>
+
+            <div className="tablewrap" style={{ marginTop: 8 }}>
               <table>
                 <thead><tr><th>Date</th><th>Employee</th><th>Shift</th><th>Status</th><th>In / Out</th><th>OT Hrs</th></tr></thead>
                 <tbody>
@@ -734,21 +788,52 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
                     </p>
                   )}
                 </div>
-                {isHR && (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {run.status === 'draft' && (
-                      <button type="button" className="primary" onClick={() => runAction(() => request(`/hr/payroll/${run._id}/approve`, 'PATCH'), 'Payroll approved.')}>
-                        Approve Payroll
-                      </button>
-                    )}
-                    {run.status === 'approved' && !run.voucherId && (
-                      <button type="button" className="primary" onClick={() => runAction(() => request(`/hr/payroll/${run._id}/post-finance`, 'POST'), 'Payroll Journal Voucher posted to Tally Finance!')}>
-                        <CheckCircle2 size={15} /> Post to Tally Finance
-                      </button>
-                    )}
-                    {run.voucherId && <span className="pill pill-ok">Posted to Tally ✓</span>}
-                  </div>
-                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <ExportBar
+                    compact
+                    company={company}
+                    filename={`payroll-${run.year}-${String(run.month).padStart(2, '0')}`}
+                    title={`Monthly Payroll Register — ${String(run.month).padStart(2, '0')}/${run.year}`}
+                    subtitle={`Status: ${run.status} | Working Days: ${run.workingDays || 26}`}
+                    sheetName="Payroll"
+                    orientation="landscape"
+                    headers={['Code', 'Employee', 'Department', 'Paid Days', 'LOP Days', 'OT Hrs', 'OT Pay', 'Basic', 'HRA', 'Gross Pay', 'PF', 'ESI', 'PT', 'TDS', 'Adv Recovery', 'Total Deductions', 'Net Pay']}
+                    rows={run.items.map((item) => [
+                      item.employeeCode,
+                      item.employeeName,
+                      item.department || '',
+                      item.paidDays,
+                      item.lopDays,
+                      item.overtimeHours || 0,
+                      item.earnings?.overtimePay || 0,
+                      item.earnings?.basic || 0,
+                      item.earnings?.hra || 0,
+                      item.grossPay || 0,
+                      item.deductions?.pfEmployee || 0,
+                      item.deductions?.esiEmployee || 0,
+                      item.deductions?.professionalTax || 0,
+                      item.deductions?.tds || 0,
+                      item.deductions?.advanceRecovery || 0,
+                      item.totalDeductions || 0,
+                      item.netPay || 0,
+                    ])}
+                  />
+                  {isHR && (
+                    <>
+                      {run.status === 'draft' && (
+                        <button type="button" className="primary" onClick={() => runAction(() => request(`/hr/payroll/${run._id}/approve`, 'PATCH'), 'Payroll approved.')}>
+                          Approve Payroll
+                        </button>
+                      )}
+                      {run.status === 'approved' && !run.voucherId && (
+                        <button type="button" className="primary" onClick={() => runAction(() => request(`/hr/payroll/${run._id}/post-finance`, 'POST'), 'Payroll Journal Voucher posted to Tally Finance!')}>
+                          <CheckCircle2 size={15} /> Post to Tally Finance
+                        </button>
+                      )}
+                      {run.voucherId && <span className="pill pill-ok">Posted to Tally ✓</span>}
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="tablewrap" style={{ marginTop: 12 }}>
@@ -767,9 +852,43 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
                         <td className="num">{money(item.totalDeductions)}</td>
                         <td className="num positive"><strong>{money(item.netPay)}</strong></td>
                         <td>
-                          <button type="button" className="small" onClick={() => setSelectedSlip({ run, item })}>
-                            View Payslip
-                          </button>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button type="button" className="small" onClick={() => setSelectedSlip({ run, item })}>
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              className="small"
+                              title="Download Payslip PDF"
+                              onClick={() =>
+                                generatePayslipPDF({
+                                  run,
+                                  item,
+                                  company,
+                                  employee: employees.find((e) => e.employeeCode === item.employeeCode),
+                                  mode: 'download',
+                                })
+                              }
+                            >
+                              <Download size={13} /> PDF
+                            </button>
+                            <button
+                              type="button"
+                              className="small"
+                              title="Print Payslip"
+                              onClick={() =>
+                                generatePayslipPDF({
+                                  run,
+                                  item,
+                                  company,
+                                  employee: employees.find((e) => e.employeeCode === item.employeeCode),
+                                  mode: 'print',
+                                })
+                              }
+                            >
+                              <Printer size={13} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -783,7 +902,39 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
             <section className="panel">
               <div className="section-heading">
                 <h3>Payslip — {selectedSlip.item.employeeName} ({String(selectedSlip.run.month).padStart(2, '0')}/{selectedSlip.run.year})</h3>
-                <button type="button" className="small" onClick={() => setSelectedSlip(null)}>Close</button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() =>
+                      generatePayslipPDF({
+                        run: selectedSlip.run,
+                        item: selectedSlip.item,
+                        company,
+                        employee: employees.find((e) => e.employeeCode === selectedSlip.item.employeeCode),
+                        mode: 'download',
+                      })
+                    }
+                  >
+                    <Download size={14} /> Download PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() =>
+                      generatePayslipPDF({
+                        run: selectedSlip.run,
+                        item: selectedSlip.item,
+                        company,
+                        employee: employees.find((e) => e.employeeCode === selectedSlip.item.employeeCode),
+                        mode: 'print',
+                      })
+                    }
+                  >
+                    <Printer size={14} /> Print
+                  </button>
+                  <button type="button" className="small" onClick={() => setSelectedSlip(null)}>Close</button>
+                </div>
               </div>
               <div className="columns" style={{ marginTop: 12 }}>
                 <div className="tablewrap">

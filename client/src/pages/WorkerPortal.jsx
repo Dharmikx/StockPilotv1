@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Wallet, CalendarCheck, MessageSquareWarning, Bell, RefreshCw } from 'lucide-react';
+import { Clock, Wallet, CalendarCheck, MessageSquareWarning, Bell, RefreshCw, Download, Printer } from 'lucide-react';
+import ExportBar from '../components/ExportBar.jsx';
+import { generatePayslipPDF } from '../lib/exportUtils.js';
 
 const money = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(n || 0));
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN') : '—');
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
-export default function WorkerPortal({ request, user }) {
+export default function WorkerPortal({ request, user, company = null }) {
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
@@ -128,7 +130,26 @@ export default function WorkerPortal({ request, user }) {
 
       {tab === 'attendance' && (
         <section className="panel">
-          <h3>Monthly Attendance &amp; Overtime Log ({month}/{year})</h3>
+          <div className="section-heading">
+            <h3>Monthly Attendance &amp; Overtime Log ({month}/{year})</h3>
+            <ExportBar
+              compact
+              company={company}
+              filename={`my-attendance-${year}-${String(month).padStart(2, '0')}`}
+              title={`My Attendance & Overtime Log — ${emp?.name || user?.name || ''}`}
+              subtitle={`Period: ${String(month).padStart(2, '0')}/${year}`}
+              sheetName="Attendance"
+              headers={['Date', 'Shift', 'Status', 'Check In', 'Check Out', 'O.T. Hours']}
+              rows={(att.records || []).map((r) => [
+                r.date,
+                r.shiftId?.name || 'Default',
+                r.status.replace('_', ' '),
+                r.checkIn || '',
+                r.checkOut || '',
+                r.overtimeHours || 0,
+              ])}
+            />
+          </div>
           <div className="tablewrap">
             <table>
               <thead><tr><th>Date</th><th>Shift</th><th>Status</th><th>In / Out</th><th>O.T. Hours</th></tr></thead>
@@ -180,7 +201,25 @@ export default function WorkerPortal({ request, user }) {
                       <td className="num">{money(p.totalDeductions)}</td>
                       <td className="num positive"><strong>{money(p.netPay)}</strong></td>
                       <td><span className="pill">{p.status}</span></td>
-                      <td><button type="button" className="small" onClick={() => setSelectedSlip(p)}>Breakdown</button></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" className="small" onClick={() => setSelectedSlip(p)}>Breakdown</button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() => generatePayslipPDF({ run: p, item: p, company, employee: emp, mode: 'download' })}
+                          >
+                            <Download size={13} /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() => generatePayslipPDF({ run: p, item: p, company, employee: emp, mode: 'print' })}
+                          >
+                            <Printer size={13} />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                   {!payslips.length && <tr><td colSpan="8" className="muted">No salary slips generated yet.</td></tr>}
@@ -193,7 +232,23 @@ export default function WorkerPortal({ request, user }) {
             <section className="panel">
               <div className="section-heading">
                 <h3>Salary Breakdown — {String(selectedSlip.month).padStart(2, '0')}/{selectedSlip.year}</h3>
-                <button type="button" className="small" onClick={() => setSelectedSlip(null)}>Close</button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => generatePayslipPDF({ run: selectedSlip, item: selectedSlip, company, employee: emp, mode: 'download' })}
+                  >
+                    <Download size={14} /> Download PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => generatePayslipPDF({ run: selectedSlip, item: selectedSlip, company, employee: emp, mode: 'print' })}
+                  >
+                    <Printer size={14} /> Print
+                  </button>
+                  <button type="button" className="small" onClick={() => setSelectedSlip(null)}>Close</button>
+                </div>
               </div>
               <div className="columns" style={{ marginTop: 12 }}>
                 <div className="tablewrap">

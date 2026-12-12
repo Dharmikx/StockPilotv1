@@ -471,3 +471,17 @@ footer { font-size: 11px; color: #64748b; text-align: center; margin: 32px 0 12p
   .dash-grid { grid-template-columns: 1fr; }
   .dash-kpi-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.export-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.export-bar-compact button {
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 5px;
+  border-radius: 8px;
+}
+

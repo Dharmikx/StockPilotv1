@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Download, Printer } from 'lucide-react';
 import SearchSelect from '../components/SearchSelect.jsx';
+import ExportBar from '../components/ExportBar.jsx';
+import { exportTablePDF, generateOrderPDF } from '../lib/exportUtils.js';
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
@@ -70,7 +72,7 @@ export function ReceivingForm({ po, products, busy, submit }) {
   );
 }
 
-export function ManufacturingPage({ page, data, user, busy, submit, request, setError }) {
+export function ManufacturingPage({ page, data, user, busy, submit, request, setError, company = null }) {
   const [selectedBatchId, setSelectedBatchId] = useState('');
   const [orderQty, setOrderQty] = useState('');
   const [orderRate, setOrderRate] = useState('');
@@ -245,7 +247,46 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
         </form>
       )}
       <section className="panel">
-        <h3>Saved records</h3>
+        <div className="section-heading">
+          <h3>Saved records ({items.length})</h3>
+          <ExportBar
+            compact
+            company={company}
+            filename={page.toLowerCase().replaceAll(' ', '-')}
+            title={`${page} Register`}
+            sheetName={page.slice(0, 28)}
+            orientation="landscape"
+            headers={
+              page === 'Sales Orders'
+                ? ['Order #', 'Customer', 'Product', 'Qty', 'Sent', 'Remaining', 'Rate', 'Total Value', 'Pending Value', 'Status']
+                : ['Record', 'Status / Details', 'Created']
+            }
+            rows={
+              page === 'Sales Orders'
+                ? items.map((x) => {
+                    const rem = x.remainingQuantity ?? x.quantity;
+                    const rate = Number(x.unitPrice || 0);
+                    return [
+                      x.orderNumber,
+                      lists.customer.find((c) => c._id === x.customerId)?.name || '',
+                      lists.product.find((p) => p._id === x.productId)?.name || '',
+                      x.quantity,
+                      x.sentQuantity || 0,
+                      rem,
+                      rate,
+                      x.totalAmount || x.quantity * rate,
+                      rem * rate,
+                      x.status,
+                    ];
+                  })
+                : items.map((x) => [
+                    label(x),
+                    x.qcStatus || x.status || x.overallResult || x.customerCode || x.code || '',
+                    date(x.createdAt),
+                  ])
+            }
+          />
+        </div>
         <div className="tablewrap">
           <table>
             <thead><tr><th>Record</th><th>Status / details</th><th>Created</th><th>Actions</th></tr></thead>
@@ -307,6 +348,42 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                       {page === 'Inspections' && ['owner', 'admin', 'quality_manager'].includes(user.role) && !x.approvedAt && (
                         <button className="small" onClick={() => action(`/inspections/${x._id}/approve`)}>Approve QC</button>
                       )}
+                      {page === 'Sales Orders' && (
+                        <>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              generateOrderPDF({
+                                order: x,
+                                kind: 'Sales Order',
+                                customerName: lists.customer.find((c) => c._id === x.customerId)?.name,
+                                productName: lists.product.find((p) => p._id === x.productId)?.name,
+                                company,
+                                mode: 'download',
+                              })
+                            }
+                          >
+                            <Download size={13} /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              generateOrderPDF({
+                                order: x,
+                                kind: 'Sales Order',
+                                customerName: lists.customer.find((c) => c._id === x.customerId)?.name,
+                                productName: lists.product.find((p) => p._id === x.productId)?.name,
+                                company,
+                                mode: 'print',
+                              })
+                            }
+                          >
+                            <Printer size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -320,7 +397,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
   );
 }
 
-export function JobWorkPage({ page, data, user, busy, submit, request, setError }) {
+export function JobWorkPage({ page, data, user, busy, submit, request, setError, company = null }) {
   const jobs = data['jobworkorders/fulfillment']?.items || data.jobworkorders?.items || [];
   const movements = data.jobworkmovements?.items || [];
   const customers = data.customers?.items || [];
@@ -387,7 +464,43 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError 
         </form>
       )}
       <section className="panel">
-        <h3>{page === 'Job Work Orders' ? 'Job work orders' : 'Customer material custody ledger'}</h3>
+        <div className="section-heading">
+          <h3>{page === 'Job Work Orders' ? 'Job work orders' : 'Customer material custody ledger'}</h3>
+          <ExportBar
+            compact
+            company={company}
+            filename={page === 'Job Work Orders' ? 'job-work-orders' : 'customer-material-ledger'}
+            title={page === 'Job Work Orders' ? 'Job Work Orders Register' : 'Customer Material Custody Ledger'}
+            sheetName={page === 'Job Work Orders' ? 'JobWork' : 'Custody'}
+            orientation="landscape"
+            headers={
+              page === 'Job Work Orders'
+                ? ['Order #', 'Customer', 'Product', 'Ordered Qty', 'Sent Qty', 'Rate', 'Total Value', 'Pending Value', 'Status']
+                : ['Challan', 'Order', 'Direction', 'Quantity', 'Date']
+            }
+            rows={
+              page === 'Job Work Orders'
+                ? jobs.map((x) => {
+                    const rem = x.remainingQuantity ?? Math.max(0, x.orderedQuantity - (x.sentQuantity || 0));
+                    const rate = Number(x.unitPrice || 0);
+                    return [
+                      x.orderNumber,
+                      customers.find((c) => c._id === x.customerId)?.name || '',
+                      products.find((p) => p._id === x.productId)?.name || '',
+                      x.orderedQuantity,
+                      x.sentQuantity || 0,
+                      rate,
+                      x.totalAmount || x.orderedQuantity * rate,
+                      rem * rate,
+                      x.status,
+                    ];
+                  })
+                : movements
+                    .filter((x) => x.direction === (page === 'Material Inwards' ? 'inward' : 'outward'))
+                    .map((x) => [x.documentNumber, jobs.find((j) => j._id === x.jobWorkOrderId)?.orderNumber || '', x.direction, x.quantity, date(x.createdAt)])
+            }
+          />
+        </div>
         <div className="tablewrap">
           <table>
             <thead><tr>{(page === 'Job Work Orders' ? ['Order', 'Customer', 'Product', 'Ordered', 'Amount & Pending', 'Status', 'Balance'] : ['Challan', 'Order', 'Direction', 'Qty', 'Date']).map((x) => <th key={x}>{x}</th>)}</tr></thead>
@@ -408,7 +521,41 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError 
                       </td>
                       <td>{x.status}<small style={{ display: 'block' }}>Sent: {x.sentQuantity || 0} / {x.orderedQuantity}</small></td>
                       <td>
-                        <button className="small" type="button" onClick={() => balance(x._id)}>Check custody</button>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <button className="small" type="button" onClick={() => balance(x._id)}>Check custody</button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              generateOrderPDF({
+                                order: x,
+                                kind: 'Job Work Order',
+                                customerName: customers.find((c) => c._id === x.customerId)?.name,
+                                productName: products.find((p) => p._id === x.productId)?.name,
+                                company,
+                                mode: 'download',
+                              })
+                            }
+                          >
+                            <Download size={13} /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              generateOrderPDF({
+                                order: x,
+                                kind: 'Job Work Order',
+                                customerName: customers.find((c) => c._id === x.customerId)?.name,
+                                productName: products.find((p) => p._id === x.productId)?.name,
+                                company,
+                                mode: 'print',
+                              })
+                            }
+                          >
+                            <Printer size={13} />
+                          </button>
+                        </div>
                         {balances[x._id] && <small style={{ display: 'block' }}>In: {balances[x._id].inward} · Out: {balances[x._id].outward} · On site: {balances[x._id].balance}</small>}
                       </td>
                     </tr>
@@ -426,7 +573,7 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError 
   );
 }
 
-export function SerialInspectionPage({ data, user, busy, submit, request }) {
+export function SerialInspectionPage({ data, user, busy, submit, request, company = null }) {
   const batches = data.productionbatches?.items || [];
   const templates = data.qctemplates?.items || [];
   const routings = data.processroutings?.items || [];
@@ -505,8 +652,63 @@ export function SerialInspectionPage({ data, user, busy, submit, request }) {
           {message && <p>{message}</p>}<button className="primary" disabled={busy}>Save serial inspection report</button>
         </form>
       )}
-      <section className="panel"><h3>Saved inspection reports</h3><div className="tablewrap"><table><thead><tr><th>Report</th><th>Stage</th><th>Serials</th><th>OK / Reject / Rework</th><th>Result</th><th>Approval</th></tr></thead><tbody>{inspections.map((x) => <tr key={x._id}><td>{x.reportNumber || x._id.slice(-8)}</td><td>{x.inspectionType}</td><td>{x.serialInspections?.length || x.inspectedQuantity}</td><td>{x.okQuantity} / {x.rejectedQuantity} / {x.reworkQuantity}</td><td>{x.overallResult}</td><td><button className="small" type="button" onClick={() => setViewReport(x)}>View report</button> {x.approvedAt ? 'Approved' : ['owner', 'admin', 'quality_manager'].includes(user.role) ? <button className="small" type="button" onClick={() => submit('/inspections/' + x._id + '/approve', {})}>Approve</button> : 'Pending'}</td></tr>)}</tbody></table></div></section>
-      {viewReport && <section className="panel"><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3>Inspection report · {viewReport.reportNumber || viewReport._id}</h3><button type="button" className="small" onClick={() => setViewReport(null)}>Close</button></div><div className="tablewrap"><table><thead><tr><th>Serial</th><th>Parameter</th><th>Nominal</th><th>Lower</th><th>Upper</th><th>Actual</th><th>Instrument</th><th>Unit</th><th>Result</th></tr></thead><tbody>{(viewReport.serialInspections || []).flatMap((serial) => serial.measurements.map((m, i) => <tr key={serial.serialNumber + '-' + i}><td>{serial.serialNumber}</td><td>{m.parameterName}</td><td>{m.nominal ?? '—'}</td><td>{m.lowerTolerance}</td><td>{m.upperTolerance}</td><td>{m.actualValue}</td><td>{m.instrument || '—'}</td><td>{viewReport.qcTemplateSnapshot?.parameters?.[i]?.unit || 'mm'}</td><td>{m.result} / {serial.disposition}</td></tr>))}</tbody></table></div></section>}
+      <section className="panel">
+        <div className="section-heading">
+          <h3>Saved inspection reports ({inspections.length})</h3>
+          <ExportBar
+            compact
+            company={company}
+            filename="qc-inspection-reports"
+            title="Quality Inspection Summary Report"
+            sheetName="Inspections"
+            headers={['Report #', 'Stage', 'Serials', 'OK', 'Rejected', 'Rework', 'Result', 'Approval']}
+            rows={inspections.map((x) => [
+              x.reportNumber || x._id.slice(-8),
+              x.inspectionType,
+              x.serialInspections?.length || x.inspectedQuantity || 0,
+              x.okQuantity,
+              x.rejectedQuantity,
+              x.reworkQuantity,
+              x.overallResult,
+              x.approvedAt ? 'Approved' : 'Pending',
+            ])}
+          />
+        </div>
+        <div className="tablewrap"><table><thead><tr><th>Report</th><th>Stage</th><th>Serials</th><th>OK / Reject / Rework</th><th>Result</th><th>Approval</th></tr></thead><tbody>{inspections.map((x) => <tr key={x._id}><td>{x.reportNumber || x._id.slice(-8)}</td><td>{x.inspectionType}</td><td>{x.serialInspections?.length || x.inspectedQuantity}</td><td>{x.okQuantity} / {x.rejectedQuantity} / {x.reworkQuantity}</td><td>{x.overallResult}</td><td><button className="small" type="button" onClick={() => setViewReport(x)}>View report</button> {x.approvedAt ? 'Approved' : ['owner', 'admin', 'quality_manager'].includes(user.role) ? <button className="small" type="button" onClick={() => submit('/inspections/' + x._id + '/approve', {})}>Approve</button> : 'Pending'}</td></tr>)}</tbody></table></div></section>
+      {viewReport && (
+        <section className="panel">
+          <div className="section-heading">
+            <h3>Inspection report · {viewReport.reportNumber || viewReport._id}</h3>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <ExportBar
+                compact
+                company={company}
+                filename={`qc-report-${viewReport.reportNumber || viewReport._id.slice(-6)}`}
+                title={`Final QC Inspection Report · ${viewReport.reportNumber || ''}`}
+                subtitle={`Stage: ${viewReport.inspectionType} | Shift: ${viewReport.shift || '—'} | Result: ${viewReport.overallResult}`}
+                sheetName="Serials"
+                orientation="landscape"
+                headers={['Serial #', 'Parameter', 'Nominal', 'Lower', 'Upper', 'Actual', 'Instrument', 'Unit', 'Result']}
+                rows={(viewReport.serialInspections || []).flatMap((serial) =>
+                  serial.measurements.map((m, i) => [
+                    serial.serialNumber,
+                    m.parameterName,
+                    m.nominal ?? '',
+                    m.lowerTolerance,
+                    m.upperTolerance,
+                    m.actualValue,
+                    m.instrument || '',
+                    viewReport.qcTemplateSnapshot?.parameters?.[i]?.unit || 'mm',
+                    `${m.result} / ${serial.disposition}`,
+                  ]),
+                )}
+              />
+              <button type="button" className="small" onClick={() => setViewReport(null)}>Close</button>
+            </div>
+          </div>
+          <div className="tablewrap"><table><thead><tr><th>Serial</th><th>Parameter</th><th>Nominal</th><th>Lower</th><th>Upper</th><th>Actual</th><th>Instrument</th><th>Unit</th><th>Result</th></tr></thead><tbody>{(viewReport.serialInspections || []).flatMap((serial) => serial.measurements.map((m, i) => <tr key={serial.serialNumber + '-' + i}><td>{serial.serialNumber}</td><td>{m.parameterName}</td><td>{m.nominal ?? '—'}</td><td>{m.lowerTolerance}</td><td>{m.upperTolerance}</td><td>{m.actualValue}</td><td>{m.instrument || '—'}</td><td>{viewReport.qcTemplateSnapshot?.parameters?.[i]?.unit || 'mm'}</td><td>{m.result} / {serial.disposition}</td></tr>))}</tbody></table></div>
+        </section>
+      )}
     </>
   );
 }
@@ -562,7 +764,7 @@ export function SetupOperationsPage({ data, user, busy, submit, request }) {
   );
 }
 
-export function ToolroomPage({ data, user, busy, submit, request }) {
+export function ToolroomPage({ data, user, busy, submit, request, company = null }) {
   const items = data.toolitems?.items || [], balances = data.toolbalances?.items || [], moves = data.toolmovements?.items || [], regrinds = data.toolregrinds?.items || [];
   const machines = data.machines?.items || [], operators = data.operators?.items || [], suppliers = data.suppliers?.items || [];
   const canEdit = STORE_ROLES.includes(user.role), canIssue = canEdit || PROD_ROLES.includes(user.role);
@@ -579,10 +781,10 @@ export function ToolroomPage({ data, user, busy, submit, request }) {
   return (
     <>
       <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOOLROOM CONTROL</span><h3>Tools &amp; Tackles</h3><p className="muted">Trace purchases, machine issues, worn returns, regrinding and conversions.</p></div></div><div className="tool-tabs">{[['stock', 'Stock & tools'], ['issue', 'Issue / return'], ['regrind', 'Regrinding'], ['history', 'History']].map(([key, title]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{title}</button>)}</div></section>
-      {tab === 'stock' && <>{canEdit && <form className="panel form" onSubmit={save('/toolitems')}><h3>Register tool / insert / special tool</h3><div className="form-grid"><label>Internal tool code<input required name="code" placeholder="TL-EM-001" /></label><label>Tool name<input required name="name" placeholder="Carbide endmill 10mm" /></label><label>Category<SearchSelect request={request} name="category">{['insert', 'endmill', 'drill', 'chamfer', 'special', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}</SearchSelect></label><label>Manufacturer<input name="manufacturer" /></label><label>Manufacturer part code<input name="manufacturerCode" /></label><label>Grade / coating<input name="grade" /></label><label>Diameter (mm)<input name="diameter" type="number" min="0" step="any" /></label><label>Stock unit<SearchSelect request={request} name="unit"><option value="pcs">Pieces</option><option value="edges">Cutting edges</option></SearchSelect></label><label>Reorder point (min stock alert)<input name="reorderPoint" type="number" min="0" defaultValue="5" /></label></div><button className="primary" disabled={busy}><Plus size={16} /> Add tool master</button></form>}<section className="panel"><h3>Tool availability (Ranked by Reorder Urgency)</h3><div className="tablewrap"><table><thead><tr><th>Tool / code</th><th>Available</th><th>Reorder Pt</th><th>Issued</th><th>Worn</th><th>At regrinder</th><th>Scrapped</th></tr></thead><tbody>{[...balances].sort((a, b) => Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5)) === Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) ? (a.available || 0) - (b.available || 0) : Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) - Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5))).map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return <tr key={b._id} className={low ? 'tool-row-critical' : ''}><td><strong>{b.toolId?.name || name(b.toolId)}</strong> {low && <span className="pill pill-danger">REORDER</span>}<small style={{ display: 'block' }}>{b.toolId?.code} · {b.toolId?.category}</small></td><td className={low ? 'danger num' : 'num'}><strong>{b.available || 0}</strong></td><td className="num">{rp}</td>{['issued', 'worn', 'atRegrinder', 'scrapped'].map((k) => <td className="num" key={k}>{b[k] || 0}</td>)}</tr>; })}</tbody></table></div></section></>}
+      {tab === 'stock' && <>{canEdit && <form className="panel form" onSubmit={save('/toolitems')}><h3>Register tool / insert / special tool</h3><div className="form-grid"><label>Internal tool code<input required name="code" placeholder="TL-EM-001" /></label><label>Tool name<input required name="name" placeholder="Carbide endmill 10mm" /></label><label>Category<SearchSelect request={request} name="category">{['insert', 'endmill', 'drill', 'chamfer', 'special', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}</SearchSelect></label><label>Manufacturer<input name="manufacturer" /></label><label>Manufacturer part code<input name="manufacturerCode" /></label><label>Grade / coating<input name="grade" /></label><label>Diameter (mm)<input name="diameter" type="number" min="0" step="any" /></label><label>Stock unit<SearchSelect request={request} name="unit"><option value="pcs">Pieces</option><option value="edges">Cutting edges</option></SearchSelect></label><label>Reorder point (min stock alert)<input name="reorderPoint" type="number" min="0" defaultValue="5" /></label></div><button className="primary" disabled={busy}><Plus size={16} /> Add tool master</button></form>}<section className="panel"><div className="section-heading"><h3>Tool availability (Ranked by Reorder Urgency)</h3><ExportBar compact company={company} filename="toolroom-stock" title="Toolroom Stock & Reorder Urgency Report" sheetName="ToolStock" headers={['Code', 'Tool Name', 'Category', 'Available', 'Reorder Point', 'Status', 'Issued', 'Worn', 'At Regrinder', 'Scrapped']} rows={[...balances].map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return [b.toolId?.code || '', b.toolId?.name || name(b.toolId), b.toolId?.category || '', b.available || 0, rp, low ? 'REORDER URGENT' : 'OK', b.issued || 0, b.worn || 0, b.atRegrinder || 0, b.scrapped || 0]; })} /></div><div className="tablewrap"><table><thead><tr><th>Tool / code</th><th>Available</th><th>Reorder Pt</th><th>Issued</th><th>Worn</th><th>At regrinder</th><th>Scrapped</th></tr></thead><tbody>{[...balances].sort((a, b) => Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5)) === Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) ? (a.available || 0) - (b.available || 0) : Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) - Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5))).map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return <tr key={b._id} className={low ? 'tool-row-critical' : ''}><td><strong>{b.toolId?.name || name(b.toolId)}</strong> {low && <span className="pill pill-danger">REORDER</span>}<small style={{ display: 'block' }}>{b.toolId?.code} · {b.toolId?.category}</small></td><td className={low ? 'danger num' : 'num'}><strong>{b.available || 0}</strong></td><td className="num">{rp}</td>{['issued', 'worn', 'atRegrinder', 'scrapped'].map((k) => <td className="num" key={k}>{b[k] || 0}</td>)}</tr>; })}</tbody></table></div></section></>}
       {tab === 'issue' && canIssue && <form className="panel form" onSubmit={save('/toolmovements')}><h3>Purchase / issue / return / scrap</h3><div className="form-grid">{selector('toolId', 'Tool', items, (x) => `${x.code} · ${x.name}`)}<label>Transaction<SearchSelect request={request} name="type"><option value="purchase">Purchase / stock received</option><option value="issue">Issue to machine/operator</option><option value="return_usable">Return unused/usable</option><option value="return_worn">Return worn for regrinding</option><option value="scrap">Scrap worn tool</option></SearchSelect></label><label>Quantity<input type="number" min="1" required name="quantity" /></label><label>Machine<SearchSelect request={request} name="machineId"><option value="">Select when issuing/returning</option>{machines.map((x) => <option value={x._id} key={x._id}>{x.code} · {x.name}</option>)}</SearchSelect></label><label>Operator<SearchSelect request={request} name="operatorId"><option value="">Select when issuing/returning</option>{operators.map((x) => <option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Shift<SearchSelect request={request} name="shift"><option value="">Select shift</option>{['Day', 'Night', 'A', 'B', 'C'].map((x) => <option key={x}>{x}</option>)}</SearchSelect></label><label>Reference / bill<input name="reference" /></label><label>Notes<input name="notes" /></label></div><button className="primary" disabled={busy}>Record tool movement</button></form>}
       {tab === 'regrind' && <>{canEdit && <form className="panel form" onSubmit={save('/toolregrinds')}><h3>Send collected worn tools for regrinding</h3><div className="form-grid">{selector('toolId', 'Tool', items.filter((x) => ['endmill', 'drill', 'chamfer', 'special'].includes(x.category)), (x) => `${x.code} · ${x.name}`)}<label>Regrind batch reference<input name="reference" required placeholder="RG-2026-001" /></label><label>Send quantity<input type="number" name="sentQuantity" min="1" required /></label><label>Vendor<SearchSelect request={request} name="supplierId"><option value="">Not assigned</option>{suppliers.map((x) => <option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Notes<input name="notes" /></label></div><button className="primary" disabled={busy}>Send to regrinder</button></form>}<section className="panel"><h3>Regrind batches</h3><div className="tablewrap"><table><thead><tr><th>Batch</th><th>Tool</th><th>Sent</th><th>Recovered</th><th>Converted</th><th>Scrapped</th><th>Status</th><th>Action</th></tr></thead><tbody>{regrinds.map((r) => <tr key={r._id}><td>{r.reference}</td><td>{name(r.toolId)}</td><td>{r.sentQuantity}</td><td>{r.receivedQuantity}</td><td>{r.convertedQuantity}</td><td>{r.scrappedQuantity}</td><td>{r.status}</td><td>{canEdit && r.status !== 'closed' && <button className="small" onClick={async () => { const recovered = window.prompt('Recovered as original tool (qty)', '0'); if (recovered === null) return; const scrapped = window.prompt('Unrecoverable / scrap (qty)', '0'); if (scrapped === null) return; const converted = window.prompt('Converted to another tool type (qty)', '0'); if (converted === null) return; const target = Number(converted) > 0 ? window.prompt('Target tool ID from Tool Master') : ''; if (Number(converted) > 0 && !target) return; await submit(`/toolregrinds/${r._id}/resolve`, { recovered: Number(recovered), scrapped: Number(scrapped), converted: Number(converted), convertedToolId: target || undefined, notes: 'Vendor regrind disposition' }); }}>Record outcome</button>}</td></tr>)}</tbody></table></div></section></>}
-      {tab === 'history' && <section className="panel"><h3>Tool custody and movement history</h3><div className="tablewrap"><table><thead><tr><th>Date</th><th>Tool</th><th>Action</th><th>Qty</th><th>Machine</th><th>Operator</th><th>Shift</th><th>Reference</th></tr></thead><tbody>{moves.map((x) => <tr key={x._id}><td>{date(x.createdAt)}</td><td>{name(x.toolId)}</td><td>{x.type}</td><td>{x.quantity}</td><td>{machines.find((m) => m._id === x.machineId)?.code || '—'}</td><td>{operators.find((o) => o._id === x.operatorId)?.name || '—'}</td><td>{x.shift || '—'}</td><td>{x.reference || '—'}</td></tr>)}</tbody></table></div></section>}
+      {tab === 'history' && <section className="panel"><div className="section-heading"><h3>Tool custody and movement history</h3><ExportBar compact company={company} filename="toolroom-movements" title="Toolroom Custody & Movement History" sheetName="ToolHistory" headers={['Date', 'Tool', 'Action', 'Qty', 'Machine', 'Operator', 'Shift', 'Reference']} rows={moves.map((x) => [date(x.createdAt), name(x.toolId), x.type, x.quantity, machines.find((m) => m._id === x.machineId)?.code || '', operators.find((o) => o._id === x.operatorId)?.name || '', x.shift || '', x.reference || ''])} /></div><div className="tablewrap"><table><thead><tr><th>Date</th><th>Tool</th><th>Action</th><th>Qty</th><th>Machine</th><th>Operator</th><th>Shift</th><th>Reference</th></tr></thead><tbody>{moves.map((x) => <tr key={x._id}><td>{date(x.createdAt)}</td><td>{name(x.toolId)}</td><td>{x.type}</td><td>{x.quantity}</td><td>{machines.find((m) => m._id === x.machineId)?.code || '—'}</td><td>{operators.find((o) => o._id === x.operatorId)?.name || '—'}</td><td>{x.shift || '—'}</td><td>{x.reference || '—'}</td></tr>)}</tbody></table></div></section>}
     </>
   );
 }

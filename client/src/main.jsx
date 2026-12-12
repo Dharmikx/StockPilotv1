@@ -18,6 +18,7 @@ import './style.css';
 import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } from './config/navigation.js';
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
+import ExportBar from './components/ExportBar.jsx';
 import FinanceSuite from './pages/FinanceSuite.jsx';
 import HRAdminSuite from './pages/HRAdminSuite.jsx';
 import WorkerPortal from './pages/WorkerPortal.jsx';
@@ -337,7 +338,7 @@ function App() {
               </button>
             </div>
           </header>
-          <WorkerPortal request={request} user={user} />
+          <WorkerPortal request={request} user={user} company={data.company?.company} />
           <footer>StockPilot Worker Self-Service Portal</footer>
         </main>
       </div>
@@ -600,11 +601,11 @@ function App() {
         )}
 
         {page === 'Finance & Tally' && (
-          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} featureFlags={featureFlags} />
+          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} featureFlags={featureFlags} company={data.company?.company} />
         )}
 
         {page === 'HR & Admin' && (
-          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} featureFlags={featureFlags} />
+          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} featureFlags={featureFlags} company={data.company?.company} />
         )}
 
         {fields[page] && (
@@ -624,7 +625,24 @@ function App() {
               </Form>
             )}
             <section className="panel">
-              <h3>{page} <span className="count">{data[page.toLowerCase()]?.total || 0}</span></h3>
+              <div className="section-heading">
+                <h3>{page} <span className="count">{data[page.toLowerCase()]?.total || 0}</span></h3>
+                <ExportBar
+                  compact
+                  company={data.company?.company}
+                  filename={page.toLowerCase()}
+                  title={`${page} Directory`}
+                  sheetName={page}
+                  headers={page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']}
+                  rows={(data[page.toLowerCase()]?.items || []).map((x) =>
+                    page === 'Products'
+                      ? [x.name, x.sku, itemCategories[x.category] || 'Unclassified', x.description || '', x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive']
+                      : page === 'Warehouses'
+                        ? [x.name, x.code, x.location || '']
+                        : [x.name, x.email || '', x.phone || ''],
+                  )}
+                />
+              </div>
               <div className="tablewrap">
                 <table>
                   <thead><tr>{(page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']).map((h) => <th key={h}>{h}</th>)}</tr></thead>
@@ -638,7 +656,20 @@ function App() {
         {page === 'Inventory' && (
           <>
             {canEdit && <Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>}
-            <section className="panel"><h3>Stock balances</h3><div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity <= x.productId?.reorderPoint ? 'danger' : ''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div></section>
+            <section className="panel">
+              <div className="section-heading">
+                <h3>Stock balances</h3>
+                <ExportBar
+                  compact
+                  company={data.company?.company}
+                  filename="inventory-stock-balances"
+                  title="Inventory Stock Balances"
+                  sheetName="Stock"
+                  headers={['Product', 'SKU', 'Warehouse', 'On Hand', 'Reorder Point']}
+                  rows={stock.map((x) => [x.productId?.name || '', x.productId?.sku || '', x.warehouseId?.name || '', x.quantity, x.productId?.reorderPoint ?? 0])}
+                />
+              </div>
+              <div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity <= x.productId?.reorderPoint ? 'danger' : ''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div></section>
           </>
         )}
 
@@ -659,7 +690,20 @@ function App() {
         {page === 'Purchase Orders' && (
           <>
             {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect request={request} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
-            <section className="panel"><h3>Purchase orders</h3><div className="tablewrap"><table><thead><tr><th>Order</th><th>Status</th><th>Items</th><th>Value</th><th>Created</th><th>Action</th></tr></thead><tbody>{orders.map((po) => <tr key={po._id}><td className="mono">{po._id.slice(-8).toUpperCase()}</td><td><span className="pill">{po.status}</span></td><td>{po.lines.length}</td><td>{money(po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0))}</td><td>{date(po.createdAt)}</td><td>{canEdit && po.status === 'draft' ? <button className="small" onClick={() => submit('/purchase-orders/' + po._id + '/status', { status: 'ordered' }, 'PATCH')}>Submit order</button> : canEdit && ['ordered', 'partial'].includes(po.status) ? <button className="small" onClick={() => receive(po)}>Receive remaining</button> : '—'}</td></tr>)}</tbody></table></div></section>
+            <section className="panel">
+              <div className="section-heading">
+                <h3>Purchase orders</h3>
+                <ExportBar
+                  compact
+                  company={data.company?.company}
+                  filename="purchase-orders"
+                  title="Purchase Orders Register"
+                  sheetName="PurchaseOrders"
+                  headers={['Order #', 'Status', 'Line Items', 'Total Value', 'Created']}
+                  rows={orders.map((po) => [po._id.slice(-8).toUpperCase(), po.status, po.lines.length, po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0), date(po.createdAt)])}
+                />
+              </div>
+              <div className="tablewrap"><table><thead><tr><th>Order</th><th>Status</th><th>Items</th><th>Value</th><th>Created</th><th>Action</th></tr></thead><tbody>{orders.map((po) => <tr key={po._id}><td className="mono">{po._id.slice(-8).toUpperCase()}</td><td><span className="pill">{po.status}</span></td><td>{po.lines.length}</td><td>{money(po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0))}</td><td>{date(po.createdAt)}</td><td>{canEdit && po.status === 'draft' ? <button className="small" onClick={() => submit('/purchase-orders/' + po._id + '/status', { status: 'ordered' }, 'PATCH')}>Submit order</button> : canEdit && ['ordered', 'partial'].includes(po.status) ? <button className="small" onClick={() => receive(po)}>Receive remaining</button> : '—'}</td></tr>)}</tbody></table></div></section>
           </>
         )}
 
@@ -773,15 +817,29 @@ function App() {
           </section>
         )}
 
-        {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} />}
-        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={request} />}
+        {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} company={data.company?.company} />}
+        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
         {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={request} />}
         {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={request} />}
         {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError} />}
-        {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={request} />}
-        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} />}
+        {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
+        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} company={data.company?.company} />}
         {page === 'Movements' && (
-          <section className="panel"><h3>Inventory audit ledger</h3><div className="tablewrap"><table><thead><tr><th>Date</th><th>Product</th><th>Warehouse</th><th>Type</th><th>Change</th><th>Balance</th><th>Reference</th></tr></thead><tbody>{movements.map((m) => <tr key={m._id}><td>{date(m.createdAt)}</td><td>{m.productId?.name}</td><td>{m.warehouseId?.name}</td><td>{m.type.replaceAll('_', ' ')}</td><td className={m.delta < 0 ? 'danger' : 'positive'}>{m.delta > 0 ? '+' : ''}{m.delta}</td><td>{m.balance}</td><td>{m.reference}</td></tr>)}</tbody></table></div></section>
+          <section className="panel">
+            <div className="section-heading">
+              <h3>Inventory audit ledger</h3>
+              <ExportBar
+                compact
+                company={data.company?.company}
+                filename="inventory-audit-ledger"
+                title="Inventory Stock Audit Ledger"
+                sheetName="Movements"
+                orientation="landscape"
+                headers={['Date', 'Product', 'Warehouse', 'Type', 'Change', 'Balance', 'Reference']}
+                rows={movements.map((m) => [date(m.createdAt), m.productId?.name || '', m.warehouseId?.name || '', m.type.replaceAll('_', ' '), m.delta, m.balance, m.reference || ''])}
+              />
+            </div>
+            <div className="tablewrap"><table><thead><tr><th>Date</th><th>Product</th><th>Warehouse</th><th>Type</th><th>Change</th><th>Balance</th><th>Reference</th></tr></thead><tbody>{movements.map((m) => <tr key={m._id}><td>{date(m.createdAt)}</td><td>{m.productId?.name}</td><td>{m.warehouseId?.name}</td><td>{m.type.replaceAll('_', ' ')}</td><td className={m.delta < 0 ? 'danger' : 'positive'}>{m.delta > 0 ? '+' : ''}{m.delta}</td><td>{m.balance}</td><td>{m.reference}</td></tr>)}</tbody></table></div></section>
         )}
 
         <footer>StockPilot Manufacturing ERP · Tally Accounting, HR &amp; Payroll, Production &amp; Inventory</footer>

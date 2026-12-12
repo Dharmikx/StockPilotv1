@@ -12,6 +12,8 @@ import {
   Plus,
   CheckCircle2,
   AlertTriangle,
+  Download,
+  Printer,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -23,6 +25,8 @@ import {
   CartesianGrid,
 } from 'recharts';
 import SearchSelect from '../components/SearchSelect.jsx';
+import ExportBar from '../components/ExportBar.jsx';
+import { generateTaxInvoicePDF } from '../lib/exportUtils.js';
 
 const money = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(n || 0));
@@ -40,9 +44,10 @@ const FIN_TABS = [
   { id: 'costing', label: 'Cost Centres & Budgets', icon: Building2 },
 ];
 
-export default function FinanceSuite({ activeTab = 'gateway', onTabChange, request, products = [], featureFlags = {} }) {
+export default function FinanceSuite({ activeTab = 'gateway', onTabChange, request, products = [], featureFlags = {}, company = null }) {
   const [tab, setTab] = useState(activeTab);
   const [boot, setBoot] = useState(null);
+  const [lastInvoice, setLastInvoice] = useState(null);
   const [gstData, setGstData] = useState(null);
   const [tdsData, setTdsData] = useState(null);
   const [brsData, setBrsData] = useState(null);
@@ -524,14 +529,35 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
           </form>
 
           <section className="panel">
-            <div className="section-heading">
+            <div className="section-heading" style={{ flexWrap: 'wrap' }}>
               <h3>Day Book ({vouchers.length} vouchers)</h3>
-              <select style={{ width: 200 }} value={vDayFilter} onChange={(e) => setVDayFilter(e.target.value)}>
-                <option value="">All Voucher Types</option>
-                {['Contra', 'Payment', 'Receipt', 'Journal', 'Sales', 'Purchase', 'Credit Note', 'Debit Note', 'Memo'].map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <ExportBar
+                  compact
+                  filename="DayBook_Vouchers"
+                  title="Tally Day Book"
+                  sheetName="DayBook"
+                  company={company}
+                  headers={['Date', 'Voucher No', 'Type', 'Particulars', 'Amount (INR)', 'Status', 'Narration']}
+                  rows={vouchers
+                    .filter((v) => !vDayFilter || v.voucherType === vDayFilter)
+                    .map((v) => [
+                      fmtDate(v.date),
+                      v.voucherNumber,
+                      v.voucherType,
+                      (v.entries || []).map((e) => `${e.type} ${e.ledgerId?.name || 'Ledger'} ${e.amount}`).join(' | '),
+                      (v.entries || []).filter((e) => e.type === 'Dr').reduce((s, e) => s + e.amount, 0),
+                      v.status,
+                      v.narration || '',
+                    ])}
+                />
+                <select style={{ width: 200 }} value={vDayFilter} onChange={(e) => setVDayFilter(e.target.value)}>
+                  <option value="">All Voucher Types</option>
+                  {['Contra', 'Payment', 'Receipt', 'Journal', 'Sales', 'Purchase', 'Credit Note', 'Debit Note', 'Memo'].map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="tablewrap" style={{ marginTop: 14 }}>
               <table>
@@ -567,15 +593,45 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           <td className="num"><strong>{money(amt)}</strong></td>
                           <td>{v.status === 'cancelled' ? <span className="danger">Cancelled</span> : v.isOptional ? 'Optional' : 'Posted'}</td>
                           <td>
-                            {v.status !== 'cancelled' && (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               <button
                                 type="button"
                                 className="small"
-                                onClick={() => postAction(() => request(`/finance/vouchers/${v._id}/cancel`, 'PATCH'), 'Voucher cancelled.')}
+                                onClick={() =>
+                                  generateTaxInvoicePDF({
+                                    voucher: v,
+                                    company,
+                                    partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)),
+                                    mode: 'download',
+                                  })
+                                }
                               >
-                                Cancel
+                                <Download size={12} /> PDF
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() =>
+                                  generateTaxInvoicePDF({
+                                    voucher: v,
+                                    company,
+                                    partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)),
+                                    mode: 'print',
+                                  })
+                                }
+                              >
+                                <Printer size={12} /> Print
+                              </button>
+                              {v.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  className="small"
+                                  onClick={() => postAction(() => request(`/finance/vouchers/${v._id}/cancel`, 'PATCH'), 'Voucher cancelled.')}
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -589,12 +645,13 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
       {/* 3. GST TAX INVOICING */}
       {tab === 'invoices' && (
+        <>
         <form
           className="panel form"
           onSubmit={(e) => {
             e.preventDefault();
             postAction(async () => {
-              await request('/finance/vouchers/invoice', 'POST', {
+              const created = await request('/finance/vouchers/invoice', 'POST', {
                 voucherType: invType,
                 date: invDate,
                 partyLedgerId: invParty,
@@ -614,9 +671,10 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                   gstRate: Number(l.gstRate || 0),
                 })),
               });
+              setLastInvoice(created);
               setInvRef('');
               setInvTdsAmt('0');
-            }, `${invType} GST invoice posted & ledger entries created.`);
+            }, `${invType} GST invoice posted & ready to print or download as PDF.`);
           }}
         >
           <div className="section-heading">
@@ -815,6 +873,120 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             </div>
           </div>
         </form>
+
+        {lastInvoice && (
+          <section className="panel success-message" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <strong>Invoice Ready: {lastInvoice.voucherNumber}</strong> · {lastInvoice.voucherType} ({fmtDate(lastInvoice.date)})
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  generateTaxInvoicePDF({
+                    voucher: lastInvoice,
+                    company,
+                    partyLedger: ledgers.find((l) => l._id === (lastInvoice.partyLedgerId?._id || lastInvoice.partyLedgerId)),
+                    mode: 'download',
+                  })
+                }
+              >
+                <Download size={15} /> Download Invoice PDF
+              </button>
+              <button
+                type="button"
+                className="small"
+                onClick={() =>
+                  generateTaxInvoicePDF({
+                    voucher: lastInvoice,
+                    company,
+                    partyLedger: ledgers.find((l) => l._id === (lastInvoice.partyLedgerId?._id || lastInvoice.partyLedgerId)),
+                    mode: 'print',
+                  })
+                }
+              >
+                <Printer size={15} /> Print Invoice
+              </button>
+            </div>
+          </section>
+        )}
+
+        <section className="panel">
+          <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+            <h3>Posted Tax Invoices &amp; Bills</h3>
+            <ExportBar
+              compact
+              filename="GST_Invoices_Register"
+              title="GST Invoices & Bills Register"
+              sheetName="Invoices"
+              company={company}
+              headers={['Date', 'Invoice No', 'Type', 'Party', 'GSTIN', 'Taxable (INR)', 'Total (INR)', 'Status']}
+              rows={vouchers
+                .filter((v) => ['Sales', 'Purchase', 'Credit Note', 'Debit Note'].includes(v.voucherType))
+                .map((v) => {
+                  const taxable = (v.inventoryLines || []).reduce((s, l) => s + Number(l.taxableAmount || 0), 0);
+                  const total = (v.inventoryLines || []).reduce((s, l) => s + Number(l.total || 0), 0) || (v.entries || []).filter((e) => e.type === 'Dr').reduce((s, e) => s + e.amount, 0);
+                  return [fmtDate(v.date), v.voucherNumber, v.voucherType, v.partyLedgerId?.name || 'Party', v.partyLedgerId?.gstin || '—', taxable, total, v.status];
+                })}
+            />
+          </div>
+          <div className="tablewrap">
+            <table>
+              <thead><tr><th>Date</th><th>Invoice No</th><th>Type</th><th>Party</th><th>Items</th><th>Amount</th><th>PDF / Print</th></tr></thead>
+              <tbody>
+                {vouchers
+                  .filter((v) => ['Sales', 'Purchase', 'Credit Note', 'Debit Note'].includes(v.voucherType))
+                  .map((v) => {
+                    const amt = (v.inventoryLines || []).reduce((s, l) => s + Number(l.total || 0), 0) || (v.entries || []).filter((e) => e.type === 'Dr').reduce((s, e) => s + e.amount, 0);
+                    return (
+                      <tr key={v._id}>
+                        <td>{fmtDate(v.date)}</td>
+                        <td className="mono">{v.voucherNumber}</td>
+                        <td><span className="pill">{v.voucherType}</span></td>
+                        <td><strong>{v.partyLedgerId?.name || 'Party'}</strong><small style={{ display: 'block' }}>{v.partyLedgerId?.gstin || '—'}</small></td>
+                        <td>{v.inventoryLines?.length || v.entries?.length || 0}</td>
+                        <td className="num"><strong>{money(amt)}</strong></td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() =>
+                                generateTaxInvoicePDF({
+                                  voucher: v,
+                                  company,
+                                  partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)),
+                                  mode: 'download',
+                                })
+                              }
+                            >
+                              <Download size={12} /> PDF
+                            </button>
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() =>
+                                generateTaxInvoicePDF({
+                                  voucher: v,
+                                  company,
+                                  partyLedger: ledgers.find((l) => l._id === (v.partyLedgerId?._id || v.partyLedgerId)),
+                                  mode: 'print',
+                                })
+                              }
+                            >
+                              <Printer size={12} /> Print
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        </>
       )}
 
       {/* 4. LEDGERS & ACCOUNT GROUPS */}
@@ -948,7 +1120,21 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
           </div>
 
           <section className="panel">
-            <h3>Ledger Register (Click any ledger to view Account Book / Statement)</h3>
+            <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+              <h3>Ledger Register (Click any ledger to view Account Book / Statement)</h3>
+              <ExportBar
+                compact
+                filename="Ledger_Balances"
+                title="Chart of Accounts - Ledger Register"
+                sheetName="Ledgers"
+                company={company}
+                headers={['Ledger Name', 'Group', 'Nature', 'GSTIN', 'Closing Dr', 'Closing Cr']}
+                rows={(summary?.trialBalance || []).map((row) => {
+                  const l = ledgers.find((x) => x._id === row.ledgerId);
+                  return [row.name, row.groupName, row.nature, l?.gstin || '—', row.closingDr || 0, row.closingCr || 0];
+                })}
+              />
+            </div>
             <div className="tablewrap">
               <table>
                 <thead>
@@ -988,11 +1174,31 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
           {ledgerStmt && (
             <section className="panel">
-              <div className="section-heading">
+              <div className="section-heading" style={{ flexWrap: 'wrap' }}>
                 <h3>
                   Ledger Book: {ledgerStmt.ledger?.name} (Opening: {money(ledgerStmt.openingBalance)} {ledgerStmt.openingType} · Closing: {money(ledgerStmt.closingBalance)} {ledgerStmt.closingType})
                 </h3>
-                <button type="button" className="small" onClick={() => setLedgerStmt(null)}>Close</button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <ExportBar
+                    compact
+                    filename={`Ledger_${ledgerStmt.ledger?.name || 'Statement'}`}
+                    title={`Ledger Account: ${ledgerStmt.ledger?.name || ''}`}
+                    subtitle={`Opening: ${money(ledgerStmt.openingBalance)} ${ledgerStmt.openingType} | Closing: ${money(ledgerStmt.closingBalance)} ${ledgerStmt.closingType}`}
+                    sheetName="LedgerStatement"
+                    company={company}
+                    headers={['Date', 'Voucher', 'Type', 'Particulars', 'Debit', 'Credit', 'Balance']}
+                    rows={ledgerStmt.rows.map((r) => [
+                      fmtDate(r.date),
+                      r.voucherNumber,
+                      r.voucherType,
+                      r.particulars,
+                      r.debit || 0,
+                      r.credit || 0,
+                      `${r.runningBalance} ${r.runningType}`,
+                    ])}
+                  />
+                  <button type="button" className="small" onClick={() => setLedgerStmt(null)}>Close</button>
+                </div>
               </div>
               <div className="tablewrap" style={{ marginTop: 12 }}>
                 <table>
@@ -1074,12 +1280,24 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
           {stmtMode === 'trial' && summary && (
             <section className="panel">
-              <h3>
-                Trial Balance
-                <span className="pill" style={{ marginLeft: 10 }}>
-                  Closing Dr {money(summary.totals.closingDr)} = Cr {money(summary.totals.closingCr)}
-                </span>
-              </h3>
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                <h3>
+                  Trial Balance
+                  <span className="pill" style={{ marginLeft: 10 }}>
+                    Closing Dr {money(summary.totals.closingDr)} = Cr {money(summary.totals.closingCr)}
+                  </span>
+                </h3>
+                <ExportBar
+                  compact
+                  filename="Trial_Balance"
+                  title="Trial Balance"
+                  sheetName="TrialBalance"
+                  company={company}
+                  orientation="landscape"
+                  headers={['Ledger', 'Group', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr']}
+                  rows={summary.trialBalance.map((r) => [r.name, r.groupName, r.openingDr, r.openingCr, r.periodDebit, r.periodCredit, r.closingDr, r.closingCr])}
+                />
+              </div>
               <div className="tablewrap">
                 <table>
                   <thead>
@@ -1125,6 +1343,27 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
           )}
 
           {stmtMode === 'pl' && summary && (
+            <>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+              <ExportBar
+                compact
+                filename="Profit_and_Loss"
+                title="Trading & Profit & Loss Account"
+                sheetName="ProfitAndLoss"
+                company={company}
+                headers={['Particulars', 'Amount (INR)']}
+                rows={[
+                  ['Sales Accounts', summary.profitAndLoss.sales],
+                  ['Direct Incomes', summary.profitAndLoss.directIncomes],
+                  ['Purchase Accounts', summary.profitAndLoss.purchases],
+                  ['Direct Expenses', summary.profitAndLoss.directExpenses],
+                  ['Gross Profit', summary.profitAndLoss.grossProfit],
+                  ['Indirect Incomes', summary.profitAndLoss.indirectIncomes],
+                  ['Indirect Expenses', summary.profitAndLoss.indirectExpenses],
+                  ['Net Profit / (Loss)', summary.profitAndLoss.netProfit],
+                ]}
+              />
+            </div>
             <div className="columns">
               <section className="panel">
                 <h3>Trading &amp; Profit &amp; Loss — Expenditure</h3>
@@ -1154,9 +1393,28 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                 </div>
               </section>
             </div>
+            </>
           )}
 
           {stmtMode === 'bs' && summary && (
+            <>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+              <ExportBar
+                compact
+                filename="Balance_Sheet"
+                title="Balance Sheet"
+                sheetName="BalanceSheet"
+                company={company}
+                headers={['Side', 'Account Group', 'Amount (INR)']}
+                rows={[
+                  ...summary.balanceSheet.liabilities.map((x) => ['Liability', x.groupName, x.amount]),
+                  ['Liability', 'Profit & Loss A/c (Current Period)', summary.balanceSheet.netProfit],
+                  ['Total', 'Total Liabilities', summary.balanceSheet.totalLiabilities],
+                  ...summary.balanceSheet.assets.map((x) => ['Asset', x.groupName, x.amount]),
+                  ['Total', 'Total Assets', summary.balanceSheet.totalAssets],
+                ]}
+              />
+            </div>
             <div className="columns">
               <section className="panel">
                 <h3>Liabilities &amp; Capital ({money(summary.balanceSheet.totalLiabilities)})</h3>
@@ -1191,6 +1449,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                 )}
               </section>
             </div>
+            </>
           )}
 
           {stmtMode === 'ratios' && summary && (
@@ -1244,7 +1503,18 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
           <div className="columns">
             <section className="panel">
-              <h3>HSN-Wise Summary (GSTR-1 / GSTR-2B)</h3>
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                <h3>HSN-Wise Summary (GSTR-1 / GSTR-2B)</h3>
+                <ExportBar
+                  compact
+                  filename="GST_HSN_Summary"
+                  title="GSTR HSN Summary"
+                  sheetName="HSNSummary"
+                  company={company}
+                  headers={['HSN/SAC', 'GST Rate %', 'Qty', 'Taxable Value', 'Total Tax']}
+                  rows={(gstData?.hsnSummary || []).map((h) => [h.hsnCode, h.gstRate, h.qty, h.taxable, h.tax])}
+                />
+              </div>
               <div className="tablewrap">
                 <table>
                   <thead><tr><th>HSN/SAC</th><th>GST Rate</th><th>Qty</th><th>Taxable Value</th><th>Total Tax</th></tr></thead>
@@ -1328,7 +1598,18 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
 
           <div className="columns">
             <section className="panel">
-              <h3>Bills Receivable Ageing ({money(outstandings?.totalReceivable)})</h3>
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                <h3>Bills Receivable Ageing ({money(outstandings?.totalReceivable)})</h3>
+                <ExportBar
+                  compact
+                  filename="Bills_Receivable_Ageing"
+                  title="Bills Receivable Ageing"
+                  sheetName="Receivables"
+                  company={company}
+                  headers={['Party', 'Bill Ref', 'Due Date', 'Pending (INR)', 'Ageing Bucket']}
+                  rows={(outstandings?.receivables || []).map((b) => [b.ledgerName, b.billRef, fmtDate(b.dueDate), b.pendingAmount, `${b.bucket} days`])}
+                />
+              </div>
               <div className="tablewrap">
                 <table>
                   <thead><tr><th>Party</th><th>Bill Ref</th><th>Due Date</th><th>Pending</th><th>Ageing</th></tr></thead>
@@ -1348,7 +1629,18 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             </section>
 
             <section className="panel">
-              <h3>Bills Payable Ageing ({money(outstandings?.totalPayable)})</h3>
+              <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                <h3>Bills Payable Ageing ({money(outstandings?.totalPayable)})</h3>
+                <ExportBar
+                  compact
+                  filename="Bills_Payable_Ageing"
+                  title="Bills Payable Ageing"
+                  sheetName="Payables"
+                  company={company}
+                  headers={['Supplier', 'Bill Ref', 'Due Date', 'Pending (INR)', 'Ageing Bucket']}
+                  rows={(outstandings?.payables || []).map((b) => [b.ledgerName, b.billRef, fmtDate(b.dueDate), b.pendingAmount, `${b.bucket} days`])}
+                />
+              </div>
               <div className="tablewrap">
                 <table>
                   <thead><tr><th>Supplier</th><th>Bill Ref</th><th>Due Date</th><th>Pending</th><th>Ageing</th></tr></thead>
