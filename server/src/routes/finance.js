@@ -25,6 +25,7 @@ import {
   ensureTallyDefaults,
   syncPartiesToLedgers,
 } from '../lib/accounting.js';
+import { cached } from '../lib/cache.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
@@ -69,34 +70,27 @@ router.get(
   canFin,
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
-    await syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
-    const [groups, ledgers, costCategories, costCentres, currencies, budgets, vouchers] = await Promise.all([
-      AccountGroup.find({ organizationId }).sort({ nature: 1, name: 1 }).lean(),
-      Ledger.find({ organizationId }).populate('groupId', 'name nature affectsGrossProfit').sort({ name: 1 }).lean(),
-      CostCategory.find({ organizationId }).sort({ name: 1 }).lean(),
-      CostCentre.find({ organizationId }).populate('categoryId', 'name').sort({ name: 1 }).lean(),
-      Currency.find({ organizationId }).sort({ isBase: -1, code: 1 }).lean(),
-      FinanceBudget.find({ organizationId }).sort({ periodStart: -1 }).lean(),
-      Voucher.find({ organizationId })
-        .populate('entries.ledgerId', 'name')
-        .populate('partyLedgerId', 'name gstin')
-        .sort({ date: -1, createdAt: -1 })
-        .limit(200)
-        .lean(),
-    ]);
-    const summary = computeLedgerBalances({ groups, ledgers, vouchers });
-    const outstandings = computeBillOutstandings({ ledgers, groups, vouchers });
-    res.json({
-      groups,
-      ledgers,
-      costCategories,
-      costCentres,
-      currencies,
-      budgets,
-      vouchers,
-      summary,
-      outstandings,
+    const payload = await cached('fin:boot', 20, organizationId, async () => {
+      await syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
+      const [groups, ledgers, costCategories, costCentres, currencies, budgets, vouchers] = await Promise.all([
+        AccountGroup.find({ organizationId }).sort({ nature: 1, name: 1 }).lean(),
+        Ledger.find({ organizationId }).populate('groupId', 'name nature affectsGrossProfit').sort({ name: 1 }).lean(),
+        CostCategory.find({ organizationId }).sort({ name: 1 }).lean(),
+        CostCentre.find({ organizationId }).populate('categoryId', 'name').sort({ name: 1 }).lean(),
+        Currency.find({ organizationId }).sort({ isBase: -1, code: 1 }).lean(),
+        FinanceBudget.find({ organizationId }).sort({ periodStart: -1 }).lean(),
+        Voucher.find({ organizationId })
+          .populate('entries.ledgerId', 'name')
+          .populate('partyLedgerId', 'name gstin state')
+          .sort({ date: -1, createdAt: -1 })
+          .limit(150)
+          .lean(),
+      ]);
+      const summary = computeLedgerBalances({ groups, ledgers, vouchers });
+      const outstandings = computeBillOutstandings({ ledgers, groups, vouchers });
+      return { groups, ledgers, costCategories, costCentres, currencies, budgets, vouchers, summary, outstandings };
     });
+    res.json(payload);
   }),
 );
 

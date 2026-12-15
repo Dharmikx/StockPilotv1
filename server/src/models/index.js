@@ -102,10 +102,33 @@ export const MaterialIndent=model('MaterialIndent',new Schema({...org,number:str
 MaterialIndent.schema.index({organizationId:1,number:1},{unique:true});
 export const MaterialIssue=model('MaterialIssue',new Schema({...org,number:str,requisitionId:{type:Schema.Types.ObjectId,ref:'MaterialRequisition',default:null},productId:ref('Product'),warehouseId:ref('Warehouse'),quantity:{type:Number,min:1,required:true},issuedTo:ref('User'),machineId:{type:Schema.Types.ObjectId,ref:'Machine',default:null},operatorId:{type:Schema.Types.ObjectId,ref:'Operator',default:null},shift:{type:String,default:''},issuedBy:ref('User'),notes:{type:String,default:''}},opts));
 MaterialIssue.schema.index({organizationId:1,number:1},{unique:true});
-// Versioned BOM contains material quantities per finished piece and per-operation resource requirements.
-const bomMaterial=new Schema({productId:ref('Product'),quantityPerUnit:{type:Number,required:true,min:0},wastagePercent:{type:Number,default:0,min:0,max:100},supplierId:{type:Schema.Types.ObjectId,ref:'Supplier',default:null}},{_id:false});
-const bomResource=new Schema({toolId:{type:Schema.Types.ObjectId,ref:'ToolItem',default:null},name:str,quantity:{type:Number,min:0,required:true},kind:{type:String,enum:['tool','holder','collet','fixture','consumable','other'],default:'tool'}},{_id:false});
-const bomOperation=new Schema({name:str,operationType:{type:String,enum:['machining','manual','qc','other'],default:'machining'},setupStepId:{type:Schema.Types.ObjectId,default:null},machineId:{type:Schema.Types.ObjectId,ref:'Machine',default:null},cycleMinutes:{type:Number,min:0,default:0},resources:[bomResource]},{_id:true});
+// Versioned BOM contains raw materials, packing materials, consumables, and per-operation tooling (inserts, endmills, collets, holders, fixtures).
+const bomMaterial=new Schema({
+  productId:ref('Product'),
+  role:{type:String,enum:['raw_material','packing_material','consumable','sub_component','other'],default:'raw_material'},
+  quantityPerUnit:{type:Number,required:true,min:0},
+  unit:{type:String,enum:['pcs','kg','gram','meter','box','liter','set'],default:'pcs'},
+  wastagePercent:{type:Number,default:0,min:0,max:100},
+  supplierId:{type:Schema.Types.ObjectId,ref:'Supplier',default:null},
+  notes:{type:String,default:''}
+},{_id:false});
+const bomResource=new Schema({
+  toolId:{type:Schema.Types.ObjectId,ref:'ToolItem',default:null},
+  name:str,
+  quantity:{type:Number,min:0,required:true},
+  kind:{type:String,enum:['insert','endmill','drill','collet','holder','fixture','gauge','packing','tool','consumable','other'],default:'insert'},
+  toolLifeQty:{type:Number,min:0,default:0},
+  notes:{type:String,default:''}
+},{_id:false});
+const bomOperation=new Schema({
+  name:str,
+  operationType:{type:String,enum:['machining','manual','qc','packing','other'],default:'machining'},
+  setupStepId:{type:Schema.Types.ObjectId,default:null},
+  machineId:{type:Schema.Types.ObjectId,ref:'Machine',default:null},
+  cycleMinutes:{type:Number,min:0,default:0},
+  notes:{type:String,default:''},
+  resources:[bomResource]
+},{_id:true});
 export const ManufacturingBOM=model('ManufacturingBOM',new Schema({...org,productId:ref('Product'),revision:str,active:{type:Boolean,default:true},locked:{type:Boolean,default:false},materials:[bomMaterial],operations:[bomOperation],notes:{type:String,default:''}},opts));
 ManufacturingBOM.schema.index({organizationId:1,productId:1,revision:1},{unique:true});
 export const ManufacturingWorkOrder=model('ManufacturingWorkOrder',new Schema({...org,number:str,orderType:{type:String,enum:['sales','jobwork'],required:true},orderId:{type:Schema.Types.ObjectId,required:true},productId:ref('Product'),quantity:{type:Number,min:1,required:true},bomId:{type:Schema.Types.ObjectId,ref:'ManufacturingBOM',default:null},routingId:{type:Schema.Types.ObjectId,ref:'ProcessRouting',default:null},batchId:{type:Schema.Types.ObjectId,ref:'ProductionBatch',default:null},status:{type:String,enum:['planned','released','running','completed','cancelled'],default:'planned'},plannedStart:Date,dueDate:Date,notes:{type:String,default:''},createdBy:ref('User')},opts));

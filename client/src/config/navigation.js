@@ -294,9 +294,9 @@ export const MODULES = [
   { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
-const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Work Orders'];
+const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
 const storePages = ['Dashboard', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
-const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Material Lots', 'Inspections'];
+const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections'];
 
 // Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
 export const ROLE_ALLOWED_PAGES = {

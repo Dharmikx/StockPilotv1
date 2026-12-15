@@ -29,6 +29,7 @@ import { asyncRoute, bad } from '../lib/errors.js';
 import { owned, validId } from '../lib/operations.js';
 import { roundMoney, validateDoubleEntry } from '../lib/accounting.js';
 import { calculateLeaveDays, calculatePayslip, ensureHRDefaults } from '../lib/payroll.js';
+import { cached } from '../lib/cache.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
@@ -158,44 +159,44 @@ router.get('/users', canHR, asyncRoute(async (req, res) => {
 
 router.get('/bootstrap', asyncRoute(async (req, res) => {
   const organizationId = org(req);
-  await ensureHRDefaults(organizationId, { Shift, Department });
   const isAdminHR = hrRoles.includes(req.user.role);
   const today = new Date().toISOString().slice(0, 10);
-
-  const [departments, shifts, employees, holidays, announcements, todayAttendance, pendingLeaves, openTickets, activeVisitors, assets] = await Promise.all([
-    Department.find({ organizationId }).sort({ name: 1 }).lean(),
-    Shift.find({ organizationId }).sort({ name: 1 }).lean(),
-    isAdminHR
-      ? Employee.find({ organizationId }).populate('shiftId', 'name code').populate('reportingManagerId', 'name employeeCode').sort({ employeeCode: 1 }).lean()
-      : Employee.find({ organizationId, status: { $ne: 'exited' } }).select('employeeCode name department designation reportingManagerId userId status workLocation').lean(),
-    Holiday.find({ organizationId }).sort({ date: 1 }).lean(),
-    Announcement.find({ organizationId }).sort({ pinned: -1, createdAt: -1 }).limit(30).lean(),
-    Attendance.find({ organizationId, date: today }).lean(),
-    LeaveRequest.countDocuments({ organizationId, status: 'pending' }),
-    AdminTicket.countDocuments({ organizationId, status: { $in: ['open', 'in_progress'] } }),
-    GatePass.countDocuments({ organizationId, status: 'in' }),
-    isAdminHR ? CompanyAsset.find({ organizationId }).populate('assignedTo', 'name employeeCode').lean() : Promise.resolve([]),
-  ]);
-
-  const myEmployee = employees.find((e) => String(e.userId) === String(req.user.id)) || null;
-  res.json({
-    isHRAdmin: isAdminHR,
-    myEmployee,
-    departments,
-    shifts,
-    employees,
-    holidays,
-    announcements,
-    assets,
-    stats: {
-      totalEmployees: employees.length,
-      activeEmployees: employees.filter((e) => e.status === 'active' || e.status === 'probation').length,
-      presentToday: todayAttendance.filter((a) => ['present', 'on_duty', 'half_day'].includes(a.status)).length,
-      pendingLeaves,
-      openTickets,
-      activeVisitors,
-    },
+  const shared = await cached(`hr:boot:${isAdminHR}:${today}`, 20, organizationId, async () => {
+    await ensureHRDefaults(organizationId, { Shift, Department });
+    const [departments, shifts, employees, holidays, announcements, todayAttendance, pendingLeaves, openTickets, activeVisitors, assets] = await Promise.all([
+      Department.find({ organizationId }).sort({ name: 1 }).lean(),
+      Shift.find({ organizationId }).sort({ name: 1 }).lean(),
+      isAdminHR
+        ? Employee.find({ organizationId }).populate('shiftId', 'name code').populate('reportingManagerId', 'name employeeCode').sort({ employeeCode: 1 }).lean()
+        : Employee.find({ organizationId, status: { $ne: 'exited' } }).select('employeeCode name department designation reportingManagerId userId status workLocation').lean(),
+      Holiday.find({ organizationId }).sort({ date: 1 }).lean(),
+      Announcement.find({ organizationId }).sort({ pinned: -1, createdAt: -1 }).limit(30).lean(),
+      Attendance.find({ organizationId, date: today }).lean(),
+      LeaveRequest.countDocuments({ organizationId, status: 'pending' }),
+      AdminTicket.countDocuments({ organizationId, status: { $in: ['open', 'in_progress'] } }),
+      GatePass.countDocuments({ organizationId, status: 'in' }),
+      isAdminHR ? CompanyAsset.find({ organizationId }).populate('assignedTo', 'name employeeCode').lean() : Promise.resolve([]),
+    ]);
+    return {
+      isHRAdmin: isAdminHR,
+      departments,
+      shifts,
+      employees,
+      holidays,
+      announcements,
+      assets,
+      stats: {
+        totalEmployees: employees.length,
+        activeEmployees: employees.filter((e) => e.status === 'active' || e.status === 'probation').length,
+        presentToday: todayAttendance.filter((a) => ['present', 'on_duty', 'half_day'].includes(a.status)).length,
+        pendingLeaves,
+        openTickets,
+        activeVisitors,
+      },
+    };
   });
+  const myEmployee = (shared.employees || []).find((e) => String(e.userId) === String(req.user.id)) || null;
+  res.json({ ...shared, myEmployee });
 }));
 
 router.post('/departments', canHR, asyncRoute(async (req, res) => {

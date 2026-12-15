@@ -516,3 +516,38 @@ export async function syncPartiesToLedgers(organizationId, { AccountGroup, Ledge
   if (force) return runSync();
   return cached('tally:partiesSynced', 180, organizationId, runSync);
 }
+
+// Fast O(1) single-party ledger upsert (avoids scanning 5 collections on customer/supplier creation).
+export async function syncSinglePartyLedger(organizationId, partyDoc, kind, { AccountGroup, Ledger, Currency, CostCategory, CostCentre }) {
+  if (!partyDoc) return null;
+  await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
+  const isCust = kind === 'customer';
+  const groupName = isCust ? 'Sundry Debtors' : 'Sundry Creditors';
+  const group = await AccountGroup.findOne({ organizationId, name: groupName }).select('_id').lean();
+  if (!group) return null;
+
+  const filter = isCust
+    ? { organizationId, $or: [{ customerId: partyDoc._id }, { name: partyDoc.name }] }
+    : { organizationId, $or: [{ supplierId: partyDoc._id }, { name: partyDoc.name }] };
+
+  return Ledger.findOneAndUpdate(
+    filter,
+    {
+      $setOnInsert: {
+        organizationId,
+        name: partyDoc.name,
+        alias: partyDoc.customerCode || '',
+        groupId: group._id,
+        openingType: isCust ? 'Dr' : 'Cr',
+        maintainBillByBill: true,
+        partyType: kind,
+        ...(isCust ? { customerId: partyDoc._id } : { supplierId: partyDoc._id }),
+      },
+      $set: {
+        ...(partyDoc.gstin ? { gstin: partyDoc.gstin, gstRegistrationType: 'Regular' } : {}),
+        ...(partyDoc.state ? { state: partyDoc.state } : {}),
+      },
+    },
+    { upsert: true, new: true },
+  ).catch(() => null);
+}

@@ -111,36 +111,42 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     setTab(activeTab);
   }, [activeTab]);
 
-  async function loadAll() {
+  async function loadTabReports(targetTab = tab, force = false) {
+    const finAdv = featureFlags?.financeAdvanced !== false;
+    const jobs = [];
+    if ((targetTab === 'compliance' || targetTab === 'invoices') && (force || !gstData)) {
+      jobs.push(request('/finance/reports/gst').then((r) => setGstData(r)));
+    }
+    if (targetTab === 'compliance' && (force || !tdsData)) {
+      jobs.push(request('/finance/reports/tds').then((r) => setTdsData(r)));
+    }
+    if (finAdv && targetTab === 'banking' && (force || !brsData)) {
+      jobs.push(request('/finance/brs').then((r) => setBrsData(r)));
+    }
+    if (finAdv && targetTab === 'costing' && (force || !costData.length)) {
+      jobs.push(
+        request('/finance/reports/cost-centres').then((r) => setCostData(r?.items || [])),
+        request('/finance/reports/budget-variance').then((r) => setBudgetData(r?.items || [])),
+      );
+    }
+    if (jobs.length) await Promise.all(jobs);
+  }
+
+  async function loadAll(forceReports = true) {
     setBusy(true);
     setErr('');
     try {
-      const finAdv = featureFlags?.financeAdvanced !== false;
-      const calls = [
-        request('/finance/bootstrap'),
-        request('/finance/reports/gst'),
-        request('/finance/reports/tds'),
-      ];
-      if (finAdv) {
-        calls.push(
-          request('/finance/brs'),
-          request('/finance/reports/cost-centres'),
-          request('/finance/reports/budget-variance'),
-        );
-      }
-      const [b, gst, tds, brs, cc, bv] = await Promise.all(calls);
+      const b = await request('/finance/bootstrap');
       setBoot(b);
-      setGstData(gst);
-      setTdsData(tds);
-      setBrsData(brs || null);
-      setCostData(cc?.items || []);
-      setBudgetData(bv?.items || []);
       if (!newLedger.groupId && b.groups?.length) {
         setNewLedger((prev) => ({ ...prev, groupId: b.groups[0]._id }));
       }
       if (!invAcct && b.ledgers?.length) {
         const salesL = b.ledgers.find((l) => l.name === 'Sales A/c');
         if (salesL) setInvAcct(salesL._id);
+      }
+      if (forceReports) {
+        await loadTabReports(tab, true);
       }
     } catch (e) {
       setErr(e.message);
@@ -150,11 +156,15 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
   }
 
   useEffect(() => {
-    loadAll();
-    const onEntityCreated = () => loadAll();
+    loadAll(true);
+    const onEntityCreated = () => loadAll(false);
     window.addEventListener('sp-entity-created', onEntityCreated);
     return () => window.removeEventListener('sp-entity-created', onEntityCreated);
   }, []);
+
+  useEffect(() => {
+    loadTabReports(tab, false).catch(() => {});
+  }, [tab]);
 
   function switchTab(next) {
     setTab(next);
@@ -168,7 +178,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     try {
       await fn();
       if (okMsg) setNotice(okMsg);
-      await loadAll();
+      await loadAll(tab !== 'gateway' && tab !== 'vouchers' && tab !== 'masters' && tab !== 'statements');
     } catch (e) {
       setErr(e.message);
     } finally {

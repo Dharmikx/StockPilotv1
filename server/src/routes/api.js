@@ -10,7 +10,7 @@ import {owned,moveStock,transaction,validId} from '../lib/operations.js';
 import {orderTotal} from '../lib/stock.js';
 import {splitQuantities,dispatchable} from '../lib/quality.js';
 import {issueEmailToken,consumeEmailToken} from '../lib/mail.js';
-import {roundMoney,computeLedgerBalances,computeBillOutstandings,ensureTallyDefaults,syncPartiesToLedgers} from '../lib/accounting.js';
+import {roundMoney,computeLedgerBalances,computeBillOutstandings,ensureTallyDefaults,syncPartiesToLedgers,syncSinglePartyLedger} from '../lib/accounting.js';
 import {computeAccruedPayrollToDate} from '../lib/payroll.js';
 import {cached,invalidateOrg} from '../lib/cache.js';
 import {CostCategory,CostCentre,Currency} from '../models/finance.js';
@@ -168,14 +168,14 @@ const readPermissions={
  '/dashboard':['owner','admin',...storeRoles],
  '/products':['owner','admin',...storeRoles,...prodRoles,...qualityRoles,...financeRoles],
  '/employees/options':[...storeRoles], '/procurement/requirements':[...storeRoles],
- '/materialrequisitions':[...prodRoles,...storeRoles], '/materialindents':[...storeRoles], '/materialissues':[...storeRoles], '/manufacturingboms':[...prodRoles,...storeRoles], '/manufacturingworkorders':[...prodRoles,...storeRoles], '/jobworkscrap':[...storeRoles],
+ '/materialrequisitions':[...prodRoles,...storeRoles], '/materialindents':[...storeRoles], '/materialissues':[...storeRoles], '/manufacturingboms':[...prodRoles,...storeRoles,...qualityRoles], '/manufacturingworkorders':[...prodRoles,...storeRoles], '/jobworkscrap':[...storeRoles],
  '/warehouses':[...storeRoles,...financeRoles], '/suppliers':[...storeRoles,...financeRoles,...qualityRoles],
  '/purchase-orders':[...storeRoles,...financeRoles], '/stock':[...storeRoles], '/movements':[...storeRoles],
  '/customers':[...financeRoles,...storeRoles],
  '/salesorders':[...storeRoles,...financeRoles,...prodRoles], '/jobworkorders':[...storeRoles,...prodRoles],
  '/salesorders/fulfillment':[...storeRoles,...financeRoles], '/jobworkorders/fulfillment':[...storeRoles],
  '/jobworkmovements':[...storeRoles], '/dispatches':[...storeRoles],
- '/toolitems':[...storeRoles], '/toolbalances':[...storeRoles,...prodRoles],
+ '/toolitems':[...storeRoles,...prodRoles,...qualityRoles], '/toolbalances':[...storeRoles,...prodRoles],
  '/toolmovements':[...storeRoles,...prodRoles], '/toolregrinds':[...storeRoles],
  '/inspections':[...qualityRoles],
  '/productionrecords':[...prodRoles],
@@ -221,11 +221,19 @@ router.patch('/team/:id/permissions',permit('owner','admin'),asyncRoute(async(re
  user.permissions=d;await user.save();await invalidateAuthCache(user.id);res.json({user:publicUser(user)});
 }));
 const org=req=>req.user.organizationId;
-const list=(Model)=>asyncRoute(async(req,res)=>{const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));const limit=25;const filter={organizationId:org(req)};const q=typeof req.query.q==='string'?req.query.q.trim().slice(0,100):'';if(Model.modelName==='MaterialRequisition'&&req.query.open==='1'){filter.status={$in:['pending','partial','awaiting_procurement']};filter.$expr={$lt:[{$ifNull:['$issuedQuantity',0]},'$quantity']}}if(q){const fields=['name','sku','code','number','orderNumber','batchNumber','lotNumber','drawingNumber','employeeCode','manufacturerPartCode','revision','toolCode','internalCode'].filter(k=>Model.schema.path(k)?.instance==='String');const escaped=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(fields.length)filter.$or=fields.map(k=>({[k]:{$regex:escaped,$options:'i'}}));else filter._id=null;}const [items,total]=await Promise.all([Model.find(filter).sort({createdAt:-1}).skip((page-1)*limit).limit(limit).lean(),Model.countDocuments(filter)]);res.json({items,total,page,pages:Math.ceil(total/limit)})});
+async function batchOwned(Model,ids,organizationId){
+ const clean=[...new Set((ids||[]).filter(Boolean).map(String))];
+ if(!clean.length)return [];
+ if(clean.some(x=>!validId(x)))bad('Invalid ID');
+ const docs=await Model.find({_id:{$in:clean},organizationId}).lean();
+ if(docs.length!==clean.length)bad('Record not found',404);
+ return docs;
+}
+const list=(Model)=>asyncRoute(async(req,res)=>{const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));const limit=25;const filter={organizationId:org(req)};const q=typeof req.query.q==='string'?req.query.q.trim().slice(0,100):'';if(Model.modelName==='MaterialRequisition'&&req.query.open==='1'){filter.status={$in:['pending','partial','awaiting_procurement']};filter.$expr={$lt:[{$ifNull:['$issuedQuantity',0]},'$quantity']}}if(q){const fields=['name','sku','code','number','orderNumber','batchNumber','lotNumber','drawingNumber','employeeCode','manufacturerPartCode','revision','toolCode','internalCode'].filter(k=>Model.schema.path(k)?.instance==='String');const escaped=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(fields.length)filter.$or=fields.map(k=>({[k]:{$regex:escaped,$options:'i'}}));else filter._id=null;}const items=await Model.find(filter).sort({createdAt:-1}).skip((page-1)*limit).limit(limit).lean();const total=(page===1&&items.length<limit)?items.length:await Model.countDocuments(filter);res.json({items,total,page,pages:Math.ceil(total/limit)})});
 router.get('/warehouses',list(Warehouse));
 router.post('/warehouses',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,code:text,location:z.string().max(200).default('')}),req.body);res.status(201).json(await Warehouse.create({...d,organizationId:org(req)}))}));
 router.get('/suppliers',list(Supplier));
-router.post('/suppliers',asyncRoute(async(req,res,next)=>{if(['owner','admin','store_user','finance_manager','accountant'].includes(req.user.role)||req.user.permissions?.canCreateSupplier===true)return next();return next(Object.assign(new Error('Permission denied'),{status:403}))}),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,email:z.union([z.string().email(),z.literal('')]).default(''),phone:z.string().max(30).default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const doc=await Supplier.create({...d,organizationId:org(req)});await syncPartiesToLedgers(org(req),{AccountGroup,Ledger,Currency,CostCategory,CostCentre,Customer,Supplier}).catch(()=>{});res.status(201).json(doc)}));
+router.post('/suppliers',asyncRoute(async(req,res,next)=>{if(['owner','admin','store_user','finance_manager','accountant'].includes(req.user.role)||req.user.permissions?.canCreateSupplier===true)return next();return next(Object.assign(new Error('Permission denied'),{status:403}))}),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,email:z.union([z.string().email(),z.literal('')]).default(''),phone:z.string().max(30).default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const doc=await Supplier.create({...d,organizationId:org(req)});await syncSinglePartyLedger(org(req),doc,'supplier',{AccountGroup,Ledger,Currency,CostCategory,CostCentre}).catch(()=>{});res.status(201).json(doc)}));
 router.get('/products',list(Product));
 router.post('/products',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,sku:text,unit:z.enum(['pcs','kg','box','meter']).default('pcs'),category:z.enum(['unclassified','customer_owned','manufactured','raw_material','stationery','machine_spare','consumable','miscellaneous']).default('unclassified'),description:z.string().max(500).default(''),reorderPoint:z.number().int().min(0).default(10)}),req.body);res.status(201).json(await Product.create({...d,organizationId:org(req)}))}));
 router.patch('/products/:id',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text.optional(),reorderPoint:z.number().int().min(0).optional(),active:z.boolean().optional()}).strict(),req.body);const doc=await Product.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});if(!doc)bad('Product not found',404);res.json(doc)}));
@@ -248,11 +256,9 @@ router.get('/purchase-orders',list(PurchaseOrder));
 router.post('/purchase-orders',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({supplierId:id,warehouseId:id,lines:z.array(z.object({productId:id,quantity:positive,unitCost:z.number().min(0)})).min(1).max(100)}),req.body);
  if(new Set(d.lines.map(x=>x.productId)).size!==d.lines.length)bad('Duplicate products in order');
- const po=await transaction(async session=>{
-  await owned(Supplier,d.supplierId,org(req),session);await owned(Warehouse,d.warehouseId,org(req),session);
-  for(const line of d.lines)await owned(Product,line.productId,org(req),session);
-  const [created]=await PurchaseOrder.create([{...d,organizationId:org(req),createdBy:req.user.id}],{session});return created;
- });res.status(201).json({purchaseOrder:po,total:orderTotal(d.lines)});
+ await Promise.all([owned(Supplier,d.supplierId,org(req)),owned(Warehouse,d.warehouseId,org(req)),batchOwned(Product,d.lines.map(x=>x.productId),org(req))]);
+ const po=await PurchaseOrder.create({...d,organizationId:org(req),createdBy:req.user.id});
+ res.status(201).json({purchaseOrder:po,total:orderTotal(d.lines)});
 }));
 router.patch('/purchase-orders/:id/status',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({status:z.enum(['ordered','cancelled'])}),req.body);
@@ -309,16 +315,64 @@ router.post('/materialissues',permit('owner','admin','store_user'),asyncRoute(as
 }));
 router.get('/manufacturingboms',list(ManufacturingBOM));
 router.post('/manufacturingboms',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{
- const material=z.object({productId:id,quantityPerUnit:z.number().nonnegative(),wastagePercent:z.number().min(0).max(100).default(0),supplierId:id.optional()});
- const resource=z.object({toolId:id.optional(),name:text,quantity:z.number().nonnegative(),kind:z.enum(['tool','holder','collet','fixture','consumable','other']).default('tool')});
- const operation=z.object({name:text,operationType:z.enum(['machining','manual','qc','other']).default('machining'),setupStepId:id.optional(),machineId:id.optional(),cycleMinutes:z.number().nonnegative().default(0),resources:z.array(resource).default([])});
+ const material=z.object({
+  productId:id,
+  role:z.enum(['raw_material','packing_material','consumable','sub_component','other']).default('raw_material'),
+  quantityPerUnit:z.number().nonnegative(),
+  unit:z.enum(['pcs','kg','gram','meter','box','liter','set']).default('pcs'),
+  wastagePercent:z.number().min(0).max(100).default(0),
+  supplierId:id.optional(),
+  notes:z.string().max(300).default('')
+ });
+ const resource=z.object({
+  toolId:id.optional(),
+  name:text,
+  quantity:z.number().nonnegative(),
+  kind:z.enum(['insert','endmill','drill','collet','holder','fixture','gauge','packing','tool','consumable','other']).default('insert'),
+  toolLifeQty:z.number().nonnegative().default(0),
+  notes:z.string().max(300).default('')
+ });
+ const operation=z.object({
+  name:text,
+  operationType:z.enum(['machining','manual','qc','packing','other']).default('machining'),
+  setupStepId:id.optional(),
+  machineId:id.optional(),
+  cycleMinutes:z.number().nonnegative().default(0),
+  notes:z.string().max(400).default(''),
+  resources:z.array(resource).default([])
+ });
  const d=parse(z.object({productId:id,revision:text,materials:z.array(material).default([]),operations:z.array(operation).min(1),notes:z.string().max(1000).default('')}),req.body);
- await owned(Product,d.productId,org(req));for(const m of d.materials){await owned(Product,m.productId,org(req));if(m.supplierId)await owned(Supplier,m.supplierId,org(req))}for(const op of d.operations){if(op.machineId)await owned(Machine,op.machineId,org(req));for(const r of op.resources)if(r.toolId)await owned(ToolItem,r.toolId,org(req))}
+ await Promise.all([
+  batchOwned(Product,[d.productId,...d.materials.map(m=>m.productId)],org(req)),
+  batchOwned(Supplier,d.materials.map(m=>m.supplierId),org(req)),
+  batchOwned(Machine,d.operations.map(op=>op.machineId),org(req)),
+  batchOwned(ToolItem,d.operations.flatMap(op=>op.resources.map(r=>r.toolId)),org(req))
+ ]);
  const doc=await ManufacturingBOM.create({...d,organizationId:org(req)});res.status(201).json(doc);
 }));
 router.get('/manufacturingboms/:id/requirements',asyncRoute(async(req,res)=>{
- const bom=await owned(ManufacturingBOM,req.params.id,org(req));const quantity=Number(req.query.quantity);if(!Number.isInteger(quantity)||quantity<=0||quantity>10000000)bad('Valid order quantity required',422);
- const requirements=await Promise.all(bom.materials.map(async m=>{const required=Math.ceil(m.quantityPerUnit*quantity*(1+m.wastagePercent/100)*1000)/1000;const stock=await Stock.aggregate([{$match:{organizationId:bom.organizationId,productId:m.productId}},{$group:{_id:null,available:{$sum:'$quantity'}}}]);const available=stock[0]?.available||0;return {productId:m.productId,required,available,shortage:Math.max(0,required-available),supplierId:m.supplierId||null}}));res.json({bomId:bom.id,quantity,requirements,operations:bom.operations});
+ const bom=await owned(ManufacturingBOM,req.params.id,org(req));
+ const quantity=Number(req.query.quantity);
+ if(!Number.isInteger(quantity)||quantity<=0||quantity>10000000)bad('Valid order quantity required',422);
+ const matIds=bom.materials.map(m=>m.productId);
+ const toolIds=bom.operations.flatMap(op=>(op.resources||[]).map(r=>r.toolId).filter(Boolean));
+ const [stocks,toolBalances]=await Promise.all([
+  matIds.length?Stock.aggregate([{$match:{organizationId:bom.organizationId,productId:{$in:matIds}}},{$group:{_id:'$productId',available:{$sum:'$quantity'}}}]):[],
+  toolIds.length?ToolBalance.find({organizationId:bom.organizationId,toolId:{$in:toolIds}}).lean():[]
+ ]);
+ const stockMap=new Map(stocks.map(s=>[String(s._id),s.available]));
+ const toolMap=new Map(toolBalances.map(t=>[String(t.toolId),t.available||0]));
+ const requirements=bom.materials.map(m=>{
+  const required=Math.ceil(m.quantityPerUnit*quantity*(1+(m.wastagePercent||0)/100)*1000)/1000;
+  const available=stockMap.get(String(m.productId))||0;
+  return {productId:m.productId,role:m.role||'raw_material',unit:m.unit||'pcs',required,available,shortage:Math.max(0,required-available),supplierId:m.supplierId||null};
+ });
+ const toolRequirements=bom.operations.flatMap(op=>(op.resources||[]).map(r=>{
+  const estWear=r.toolLifeQty>0?Math.ceil(quantity/r.toolLifeQty)*Number(r.quantity||1):Number(r.quantity||1);
+  const available=r.toolId?(toolMap.get(String(r.toolId))??0):null;
+  return {operationName:op.name,kind:r.kind,name:r.name,toolId:r.toolId||null,perSetupQty:r.quantity,toolLifeQty:r.toolLifeQty||0,required:estWear,available,shortage:available==null?null:Math.max(0,estWear-available)};
+ }));
+ res.json({bomId:bom.id,quantity,requirements,toolRequirements,operations:bom.operations});
 }));
 
 // Order-driven procurement view; BOM quantities are calculated, not persisted as guessed balances.
@@ -366,15 +420,17 @@ router.get('/jobworkorders/fulfillment',asyncRoute(async(req,res)=>{
 router.get('/bootstrap',asyncRoute(async(req,res)=>{
  const organizationId=org(req);
  const role=req.user.role;
+ const scope=String(req.query.scope||'core');
  const canProd=req.user.permissions?.canCreateProduct===true;
  const canSup=req.user.permissions?.canCreateSupplier===true;
- const cacheKey=`boot:${role}:${canProd}:${canSup}`;
+ const cacheKey=`boot:${scope}:${role}:${canProd}:${canSup}`;
  const payload=await cached(cacheKey,20,organizationId,async()=>{
   const companyDoc=await Organization.findById(organizationId).lean();
   const flags=companyDoc?.featureFlags||{};
   const companyCopy=companyDoc?{...companyDoc}:null;
   if(!['owner','admin'].includes(role)&&companyCopy)delete companyCopy.companyCode;
   const out={company:{company:companyCopy}};
+  if(scope==='core')return out;
   const jobs={};
   const wrap=(Model,sort={createdAt:-1},limit=100)=>Model.find({organizationId}).sort(sort).limit(limit).lean().then(items=>({items,total:items.length}));
   const isOwner=['owner','admin'].includes(role);
@@ -694,9 +750,9 @@ router.get('/dashboard/erp',asyncRoute(async(req,res)=>{
 const entityList=(Model)=>router.get('/'+({ProductionBatch:'productionbatches',Dispatch:'dispatches',SalesOrder:'salesorders',MaterialLot:'materiallots',AuditLog:'auditlogs',JobWorkOrder:'jobworkorders',JobWorkMovement:'jobworkmovements',ProcessRouting:'processroutings',QCTemplate:'qctemplates',SetupExecution:'setupexecutions',SetupTransfer:'setuptransfers',SetupRework:'setupreworks'}[Model.modelName]||Model.modelName.toLowerCase()+'s'),list(Model));
 for(const Model of [Customer,Drawing,MaterialLot,Machine,Operator,SalesOrder,ProductionBatch,ProductionRecord,Inspection,Dispatch,AuditLog,JobWorkOrder,JobWorkMovement,ProcessRouting,QCTemplate,SetupExecution,SetupTransfer,SetupRework])entityList(Model);
 const audit=async(req,action,entity,doc)=>AuditLog.create({organizationId:org(req),actorId:req.user.id,action,entityType:entity,entityId:doc._id,after:doc.toObject()});
-router.post('/customers',permit('owner','admin','finance_manager','accountant','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,customerCode:z.string().trim().max(40).optional().default(''),email:z.string().default(''),phone:z.string().default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const autoCode=d.customerCode||(d.name.replace(/[^a-zA-Z0-9]/g,'').toUpperCase().slice(0,6)||'CUST')+'-'+String(Math.floor(100+Math.random()*900));const doc=await Customer.create({...d,customerCode:autoCode,organizationId:org(req)});await syncPartiesToLedgers(org(req),{AccountGroup,Ledger,Currency,CostCategory,CostCentre,Customer,Supplier}).catch(()=>{});await audit(req,'create','Customer',doc);res.status(201).json(doc)}));
-router.post('/machines',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,code:text,location:z.string().default('')}),req.body);const doc=await Machine.create({...d,organizationId:org(req)});await audit(req,'create','Machine',doc);res.status(201).json(doc)}));
-router.post('/operators',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,employeeCode:text}),req.body);const doc=await Operator.create({...d,organizationId:org(req)});await audit(req,'create','Operator',doc);res.status(201).json(doc)}));
+router.post('/customers',permit('owner','admin','finance_manager','accountant','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,customerCode:z.string().trim().max(40).optional().default(''),email:z.string().default(''),phone:z.string().default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const autoCode=d.customerCode||(d.name.replace(/[^a-zA-Z0-9]/g,'').toUpperCase().slice(0,6)||'CUST')+'-'+String(Math.floor(100+Math.random()*900));const doc=await Customer.create({...d,customerCode:autoCode,organizationId:org(req)});await Promise.all([syncSinglePartyLedger(org(req),doc,'customer',{AccountGroup,Ledger,Currency,CostCategory,CostCentre}).catch(()=>{}),audit(req,'create','Customer',doc).catch(()=>{})]);res.status(201).json(doc)}));
+router.post('/machines',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,code:text,location:z.string().default('')}),req.body);const doc=await Machine.create({...d,organizationId:org(req)});audit(req,'create','Machine',doc).catch(()=>{});res.status(201).json(doc)}));
+router.post('/operators',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,employeeCode:text}),req.body);const doc=await Operator.create({...d,organizationId:org(req)});audit(req,'create','Operator',doc).catch(()=>{});res.status(201).json(doc)}));
 router.post('/materiallots',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({lotNumber:text,materialName:text,quantity:z.number().positive(),supplierId:id.optional(),orderType:z.enum(['sales','jobwork','na']).default('na'),orderId:id.optional()}),req.body);
  if(d.supplierId)await owned(Supplier,d.supplierId,org(req));

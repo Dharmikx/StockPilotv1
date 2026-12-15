@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Download, Printer } from 'lucide-react';
 import SearchSelect from '../components/SearchSelect.jsx';
 import ExportBar from '../components/ExportBar.jsx';
+import ManufacturingBOMBuilder from '../components/ManufacturingBOMBuilder.jsx';
 import { exportTablePDF, generateOrderPDF } from '../lib/exportUtils.js';
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
@@ -789,10 +790,11 @@ export function ToolroomPage({ data, user, busy, submit, request, company = null
   );
 }
 
-export function PlanningPage({ page, data, user, submit, request, busy, setError }) {
+export function PlanningPage({ page, data, user, submit, request, busy, setError, company = null }) {
   const [formVersion, setFormVersion] = useState(0);
-  const [selectedBom, setSelectedBom] = useState('');
-  const [preview, setPreview] = useState(null);
+  if (page === 'Manufacturing BOM') {
+    return <ManufacturingBOMBuilder data={data} submit={submit} request={request} busy={busy} setError={setError} company={company} />;
+  }
   if (page === 'Procurement Planning') {
     return (
       <section className="panel">

@@ -63,41 +63,45 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
     setTab(activeTab);
   }, [activeTab]);
 
-  async function loadAll() {
+  async function loadTabSlice(targetTab = tab, isAdminHR = boot?.isHRAdmin) {
+    const jobs = [];
+    if (targetTab === 'attendance') jobs.push(request('/hr/attendance?date=' + attDate).then((r) => setAttendance(r.items || [])));
+    if (targetTab === 'leaves' || targetTab === 'overview') jobs.push(request('/hr/leaves').then((r) => setLeaves(r.items || [])));
+    if (targetTab === 'payroll') {
+      jobs.push(
+        request('/hr/payroll').then((r) => setPayrollRuns(r.items || [])),
+        request('/hr/advances').then((r) => setAdvances(r.items || [])),
+      );
+    }
+    if (targetTab === 'expenses') {
+      jobs.push(
+        request('/hr/expenses').then((r) => setExpenses(r.items || [])),
+        request('/hr/advances').then((r) => setAdvances(r.items || [])),
+      );
+    }
+    if (targetTab === 'notices') jobs.push(request('/hr/tickets').then((r) => setTickets(r.items || [])));
+    if (isAdminHR) {
+      if (targetTab === 'directory' && !appUsers.length) jobs.push(request('/hr/users').then((r) => setAppUsers(r.items || [])));
+      if (featureFlags?.hrAdvanced !== false && targetTab === 'performance') {
+        jobs.push(
+          request('/hr/performance').then((r) => setReviews(r.items || [])),
+          request('/hr/trainings').then((r) => setTrainings(r.items || [])),
+        );
+      }
+      if (featureFlags?.hrAdvanced !== false && (targetTab === 'admin' || targetTab === 'overview')) {
+        jobs.push(request('/hr/gate-passes').then((r) => setGatePasses(r.items || [])));
+      }
+    }
+    if (jobs.length) await Promise.all(jobs);
+  }
+
+  async function loadAll(scope = tab) {
     setBusy(true);
     setErr('');
     try {
       const b = await request('/hr/bootstrap');
       setBoot(b);
-      const calls = [
-        request('/hr/attendance?date=' + attDate),
-        request('/hr/leaves'),
-        request('/hr/payroll'),
-        request('/hr/advances'),
-        request('/hr/expenses'),
-        request('/hr/tickets'),
-      ];
-      if (b.isHRAdmin) {
-        calls.push(request('/hr/users'));
-        if (featureFlags?.hrAdvanced !== false) {
-          calls.push(request('/hr/performance'), request('/hr/trainings'), request('/hr/gate-passes'));
-        }
-      }
-      const res = await Promise.all(calls);
-      setAttendance(res[0].items || []);
-      setLeaves(res[1].items || []);
-      setPayrollRuns(res[2].items || []);
-      setAdvances(res[3].items || []);
-      setExpenses(res[4].items || []);
-      setTickets(res[5].items || []);
-      if (b.isHRAdmin) {
-        setAppUsers(res[6]?.items || []);
-        if (featureFlags?.hrAdvanced !== false) {
-          setReviews(res[7]?.items || []);
-          setTrainings(res[8]?.items || []);
-          setGatePasses(res[9]?.items || []);
-        }
-      }
+      await loadTabSlice(scope, b.isHRAdmin);
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -106,25 +110,29 @@ export default function HRAdminSuite({ activeTab = 'overview', onTabChange, requ
   }
 
   useEffect(() => {
-    loadAll();
-    const onEntityCreated = () => loadAll();
+    loadAll(tab);
+    const onEntityCreated = () => loadAll(tab);
     window.addEventListener('sp-entity-created', onEntityCreated);
     return () => window.removeEventListener('sp-entity-created', onEntityCreated);
   }, [attDate]);
+
+  useEffect(() => {
+    if (boot) loadTabSlice(tab, boot.isHRAdmin).catch(() => {});
+  }, [tab]);
 
   function switchTab(next) {
     setTab(next);
     onTabChange?.(next);
   }
 
-  async function runAction(fn, msg) {
+  async function runAction(fn, msg, scope = tab) {
     setBusy(true);
     setErr('');
     setNotice('');
     try {
       await fn();
       if (msg) setNotice(msg);
-      await loadAll();
+      await loadAll(scope);
     } catch (e) {
       setErr(e.message);
     } finally {

@@ -37,6 +37,42 @@ const HRAdminSuite = React.lazy(() => import('./pages/HRAdminSuite.jsx'));
 const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
 const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 
+const PAGE_ENDPOINTS = {
+  Products: ['products'],
+  Warehouses: ['warehouses'],
+  Suppliers: ['suppliers'],
+  Inventory: ['products', 'warehouses', 'stock'],
+  Transfers: ['products', 'warehouses'],
+  'Purchase Orders': ['suppliers', 'warehouses', 'products', 'purchase-orders'],
+  Receiving: ['products', 'purchase-orders'],
+  Movements: ['movements'],
+  Customers: ['customers'],
+  'Sales Orders': ['customers', 'products', 'salesorders/fulfillment', 'salesorders'],
+  'Job Work Orders': ['customers', 'products', 'jobworkorders/fulfillment', 'jobworkorders'],
+  'Material Inwards': ['jobworkorders', 'jobworkmovements'],
+  'Material Outwards': ['jobworkorders', 'jobworkmovements'],
+  'Production Batches': ['productionbatches', 'salesorders', 'jobworkorders', 'products', 'drawings', 'materiallots', 'processroutings'],
+  'Production Records': ['productionrecords', 'productionbatches', 'processroutings', 'machines', 'operators', 'products'],
+  'Setup Operations': ['productionbatches', 'processroutings', 'dispatch-readiness'],
+  Machines: ['machines'],
+  Operators: ['operators'],
+  Drawings: ['drawings', 'products'],
+  'Material Lots': ['materiallots', 'suppliers', 'salesorders', 'jobworkorders'],
+  Inspections: ['inspections', 'productionbatches', 'qctemplates', 'processroutings'],
+  Dispatches: ['dispatches', 'productionbatches', 'dispatch-readiness'],
+  'Product Master': ['products', 'machines', 'processroutings', 'qctemplates'],
+  Toolroom: ['toolitems', 'toolbalances', 'toolmovements', 'toolregrinds', 'machines', 'operators', 'suppliers'],
+  'Manufacturing BOM': ['manufacturingboms', 'products', 'suppliers', 'machines', 'toolitems'],
+  'Material Requisitions': ['materialrequisitions', 'products', 'suppliers'],
+  'Material Indents': ['materialindents', 'materialrequisitions', 'products', 'suppliers', 'warehouses'],
+  'Material Issues': ['materialissues', 'materialrequisitions', 'products', 'warehouses', 'employees/options', 'machines', 'operators'],
+  'Work Orders': ['manufacturingworkorders', 'salesorders', 'jobworkorders', 'products', 'manufacturingboms', 'processroutings', 'productionbatches'],
+  'Procurement Planning': ['procurement/requirements', 'products'],
+  'Job Work Scrap': ['jobworkscrap', 'jobworkorders', 'productionbatches'],
+  Team: ['team'],
+  Settings: ['team'],
+};
+
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
 
@@ -94,14 +130,27 @@ function App() {
     }
   };
 
-  const load = async (activeUser = user) => {
+  const loadPageData = async (targetPage = page, force = false) => {
+    const eps = PAGE_ENDPOINTS[targetPage] || [];
+    const list = force ? eps : eps.filter((ep) => data[ep] === undefined);
+    if (!list.length) return;
+    const results = await Promise.all(
+      list.map((ep) => request('/' + ep).then((v) => [ep, v]).catch(() => [ep, { items: [] }])),
+    );
+    setData((prev) => ({ ...prev, ...Object.fromEntries(results) }));
+  };
+
+  const load = async (activeUser = user, targetPage = page) => {
     try {
       if (activeUser?.role === 'worker') {
         const companyRes = await request('/company').catch(() => ({}));
         setData((prev) => ({ ...prev, company: companyRes }));
         return;
       }
-      const bootPayload = await request('/bootstrap');
+      const [bootPayload] = await Promise.all([
+        request('/bootstrap?scope=core'),
+        loadPageData(targetPage, true),
+      ]);
       setData((prev) => ({ ...prev, ...bootPayload }));
     } catch (e) {
       setError(e.message);
@@ -109,21 +158,62 @@ function App() {
   };
 
   useEffect(() => {
+    try {
+      const snap = sessionStorage.getItem('sp_core_snap');
+      if (snap) {
+        const parsed = JSON.parse(snap);
+        if (parsed.user) setUser(parsed.user);
+        if (parsed.company) setData((prev) => ({ ...prev, company: parsed.company }));
+      }
+    } catch {}
+
     request('/auth/me')
       .then(async (r) => {
         setUser(r.user);
-        await load(r.user);
-        const n = await request('/notifications').catch(() => ({ items: [] }));
+        const [bootPayload, n] = await Promise.all([
+          request(r.user.role === 'worker' ? '/company' : '/bootstrap?scope=core'),
+          request('/notifications').catch(() => ({ items: [] })),
+        ]);
+        const nextComp = r.user.role === 'worker' ? { company: bootPayload } : bootPayload;
+        setData((prev) => ({ ...prev, ...nextComp }));
+        try {
+          sessionStorage.setItem('sp_core_snap', JSON.stringify({ user: r.user, company: nextComp.company }));
+        } catch {}
         setInbox(n.items || []);
         setPopup((n.items || []).find((x) => !x.readAt) || null);
       })
-      .catch(() => {})
+      .catch(() => {
+        try { sessionStorage.removeItem('sp_core_snap'); } catch {}
+        setUser(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
     if (!user) return;
-    const onEntityCreated = () => load(user);
+    const onEntityCreated = (ev) => {
+      const { entityType, doc } = ev.detail || {};
+      const keyMap = {
+        product: 'products',
+        customer: 'customers',
+        supplier: 'suppliers',
+        warehouse: 'warehouses',
+        machine: 'machines',
+        operator: 'operators',
+        tool: 'toolitems',
+      };
+      const k = keyMap[entityType];
+      if (k && doc?._id) {
+        setData((prev) => ({
+          ...prev,
+          [k]: {
+            ...(prev[k] || {}),
+            items: [doc, ...(prev[k]?.items || []).filter((x) => String(x._id) !== String(doc._id))],
+            total: ((prev[k]?.total || 0) + 1),
+          },
+        }));
+      }
+    };
     window.addEventListener('sp-entity-created', onEntityCreated);
     return () => window.removeEventListener('sp-entity-created', onEntityCreated);
   }, [user]);
@@ -132,9 +222,26 @@ function App() {
     setBusy(true);
     setError('');
     try {
-      await request(path, method, body);
-      await load();
-      await refreshInbox();
+      const res = await request(path, method, body);
+      // Instant zero-reload local state patch when a single document is created
+      const rootKey = path.replace(/^\//, '').split('/')[0];
+      const created = res?.purchaseOrder || (res?._id ? res : null);
+      if (method === 'POST' && created && !path.includes('/receive') && !path.includes('/adjust') && !path.includes('/transfer')) {
+        setData((prev) => {
+          const cur = prev[rootKey];
+          if (!cur?.items) return prev;
+          return {
+            ...prev,
+            [rootKey]: { ...cur, items: [created, ...cur.items.filter((x) => String(x._id) !== String(created._id))], total: (cur.total || cur.items.length) + 1 },
+          };
+        });
+      }
+      if (path === '/company/features' && res?.company) {
+        setData((prev) => ({ ...prev, company: { company: res.company } }));
+      }
+      // Refresh only endpoints relevant to the currently visible page + non-blocking notifications
+      void loadPageData(page, true);
+      void refreshInbox();
       return true;
     } catch (e) {
       setError(e.message);
@@ -184,23 +291,13 @@ function App() {
     }
   }, [user, page, visibleModules]);
 
-  // On-demand lazy fetch for heavy computed views only when visited.
+  // On-demand lazy fetch for only the active page's endpoints.
   useEffect(() => {
     if (!user || user.role === 'worker') return;
-    const extraMap = {
-      Dashboard: ['owner', 'admin', 'store_manager', 'store_supervisor', 'store_user'].includes(user.role) ? 'dashboard' : null,
-      'Sales Orders': 'salesorders/fulfillment',
-      'Job Work Orders': 'jobworkorders/fulfillment',
-      'Procurement Planning': 'procurement/requirements',
-      Dispatches: 'dispatch-readiness',
-      'Setup Operations': 'dispatch-readiness',
-    };
-    const ep = extraMap[page];
-    if (ep) {
-      request('/' + ep)
-        .then((res) => setData((prev) => ({ ...prev, [ep]: res })))
-        .catch(() => {});
+    if (page === 'Dashboard' && ['owner', 'admin', 'store_manager', 'store_supervisor', 'store_user'].includes(user.role)) {
+      request('/dashboard').then((res) => setData((prev) => ({ ...prev, dashboard: res }))).catch(() => {});
     }
+    void loadPageData(page, false);
   }, [user, page]);
 
   function openModule(mod) {
@@ -828,7 +925,7 @@ function App() {
         {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
         {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={request} />}
         {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={request} />}
-        {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError} />}
+        {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError} company={data.company?.company} />}
         {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
         {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} company={data.company?.company} />}
         {page === 'Movements' && (
