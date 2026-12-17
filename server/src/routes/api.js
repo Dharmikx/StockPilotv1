@@ -16,6 +16,7 @@ import {cached,invalidateOrg} from '../lib/cache.js';
 import {CostCategory,CostCentre,Currency} from '../models/finance.js';
 import financeRouter from './finance.js';
 import hrRouter from './hr.js';
+import documentsRouter from './documents.js';
 const router=Router();
 const safeDispatchable=b=>{try{return dispatchable(b.actualQuantityProduced,b.rejectedQuantity,b.reworkQuantity)}catch(e){console.error('Invalid legacy batch quantities',String(b._id),e.message);return 0}};
 const parse=(schema,body)=>{const result=schema.safeParse(body);if(!result.success)bad(result.error.issues.map(x=>x.path.join('.')+': '+x.message).join('; '));return result.data};
@@ -188,7 +189,8 @@ const readPermissions={
  '/setupexecutions':[...prodRoles],
  '/setuptransfers':[...prodRoles],
  '/setupreworks':[...prodRoles],
- '/dispatch-readiness':[...storeRoles,...prodRoles], '/auditlogs':['owner','admin']
+ '/dispatch-readiness':[...storeRoles,...prodRoles], '/auditlogs':['owner','admin'],
+ '/documents':[...financeRoles,...storeRoles]
 };
 router.use((req,res,next)=>{if(req.method!=='GET'||req.user.role==='owner')return next();if(req.path==='/suppliers'&&req.user.permissions?.canCreateSupplier===true)return next();if(req.path==='/products'&&req.user.permissions?.canCreateProduct===true)return next();const allowed=readPermissions[req.path];if(req.user.role==='viewer'&&!['/bootstrap','/notifications','/company'].includes(req.path))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));if(allowed&&!allowed.includes(req.user.role))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));next()});
 router.get('/notifications',asyncRoute(async(req,res)=>{
@@ -992,5 +994,6 @@ router.post('/toolregrinds/:id/resolve',permit('owner','admin','store_user'),asy
 
 router.use('/finance', financeRouter);
 router.use('/hr', hrRouter);
+router.use('/documents', documentsRouter);
 
 export default router;

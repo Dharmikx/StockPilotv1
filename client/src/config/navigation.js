@@ -101,6 +101,15 @@ export const MODULES = [
     keywords: 'gst invoice billing tax hsn cgst sgst igst sales purchase',
   },
   {
+    id: 'DocumentImport',
+    page: 'AI PDF Import',
+    label: 'AI PDF / Invoice Import',
+    group: 'Finance & Tally',
+    icon: ScanLine,
+    desc: 'Upload PDF/Image -> Gemini AI extract -> Verify & auto-create supplier/product/voucher',
+    keywords: 'ai pdf ocr import scan tally invoice purchase bill challan sales order cloudinary gemini',
+  },
+  {
     id: 'Finance:masters',
     page: 'Finance & Tally',
     subTab: 'masters',
@@ -295,7 +304,7 @@ export const MODULES = [
 ];
 
 const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
-const storePages = ['Dashboard', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
+const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
 const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections'];
 
 // Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
@@ -308,8 +317,8 @@ export const ROLE_ALLOWED_PAGES = {
   store_manager: storePages,
   store_supervisor: storePages,
   store_user: storePages,
-  finance_manager: ['Dashboard', 'Finance & Tally', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  accountant: ['Dashboard', 'Finance & Tally', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  finance_manager: ['Dashboard', 'Finance & Tally', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  accountant: ['Dashboard', 'Finance & Tally', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
   hr_manager: ['Dashboard', 'HR & Admin'],
   hr_executive: ['Dashboard', 'HR & Admin'],
   worker: [],

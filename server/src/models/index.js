@@ -149,5 +149,80 @@ Inspection.schema.index({organizationId:1,batchId:1,overallResult:1});
 MaterialLot.schema.index({organizationId:1,qcStatus:1});
 AuditLog.schema.index({organizationId:1,createdAt:-1});
 
+// Self-learning AI extraction memory per vendor / software layout
+const learnedAliasSchema = new Schema(
+  {
+    rawDescription: { type: String, trim: true, required: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    productName: { type: String, trim: true, default: '' },
+    sku: { type: String, trim: true, default: '' },
+    hsnCode: { type: String, trim: true, default: '' },
+    unit: { type: String, trim: true, default: 'pcs' },
+    gstRate: { type: Number, default: 18 },
+  },
+  { _id: false },
+);
+
+export const ExtractionLearning = model(
+  'ExtractionLearning',
+  new Schema(
+    {
+      ...org,
+      vendorKey: { type: String, trim: true, lowercase: true, required: true },
+      vendorName: { type: String, trim: true, required: true },
+      vendorGstin: { type: String, trim: true, uppercase: true, default: '' },
+      softwareHint: { type: String, trim: true, default: '' },
+      preferredDocType: {
+        type: String,
+        enum: ['purchase_bill', 'sales_invoice', 'sales_order', 'material_inward'],
+        default: 'purchase_bill',
+      },
+      preferredGstType: { type: String, enum: ['intra', 'inter', 'exempt'], default: 'intra' },
+      supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', default: null },
+      customerId: { type: Schema.Types.ObjectId, ref: 'Customer', default: null },
+      ledgerId: { type: Schema.Types.ObjectId, ref: 'Ledger', default: null },
+      itemAliases: { type: [learnedAliasSchema], default: [] },
+      correctionCount: { type: Number, default: 1 },
+      lastUsedAt: { type: Date, default: Date.now },
+    },
+    opts,
+  ),
+);
+ExtractionLearning.schema.index({ organizationId: 1, vendorKey: 1 }, { unique: true });
+
+export const DocumentImport = model(
+  'DocumentImport',
+  new Schema(
+    {
+      ...org,
+      originalFilename: str,
+      mimeType: str,
+      fileSize: { type: Number, default: 0 },
+      cloudinaryUrl: { type: String, default: '' },
+      cloudinaryPublicId: { type: String, default: '' },
+      detectedHeader: { type: String, trim: true, default: '' },
+      userDocumentType: {
+        type: String,
+        enum: ['purchase_bill', 'sales_invoice', 'sales_order', 'material_inward'],
+        default: 'purchase_bill',
+      },
+      softwareDetected: { type: String, trim: true, default: '' },
+      status: {
+        type: String,
+        enum: ['pending_review', 'posted', 'discarded'],
+        default: 'pending_review',
+      },
+      rawExtraction: { type: Schema.Types.Mixed, default: null },
+      verifiedData: { type: Schema.Types.Mixed, default: null },
+      linkedRecordType: { type: String, default: '' },
+      linkedRecordId: { type: Schema.Types.ObjectId, default: null },
+      linkedRecordLabel: { type: String, default: '' },
+      createdBy: ref('User'),
+    },
+    opts,
+  ),
+);
+DocumentImport.schema.index({ organizationId: 1, createdAt: -1 });
+
 export * from './finance.js';
 export * from './hr.js';

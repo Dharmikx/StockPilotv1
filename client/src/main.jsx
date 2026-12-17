@@ -36,6 +36,7 @@ const FinanceSuite = React.lazy(() => import('./pages/FinanceSuite.jsx'));
 const HRAdminSuite = React.lazy(() => import('./pages/HRAdminSuite.jsx'));
 const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
 const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
+const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -76,12 +77,30 @@ const PAGE_ENDPOINTS = {
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
 
+function buildRouteHash(pageName, fTab = 'gateway', hTab = 'overview') {
+  if (!pageName || pageName === 'Dashboard') return '#/';
+  if (pageName === 'Finance & Tally') return `#/finance/${encodeURIComponent(fTab || 'gateway')}`;
+  if (pageName === 'HR & Admin') return `#/hr/${encodeURIComponent(hTab || 'overview')}`;
+  return `#/module/${encodeURIComponent(pageName)}`;
+}
+
+function parseRouteHash(hashStr = window.location.hash) {
+  const clean = String(hashStr || '').replace(/^#\/?/, '');
+  if (!clean) return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview' };
+  const [prefix, arg] = clean.split('/');
+  if (prefix === 'finance') return { page: 'Finance & Tally', financeTab: decodeURIComponent(arg || 'gateway'), hrTab: 'overview' };
+  if (prefix === 'hr') return { page: 'HR & Admin', financeTab: 'gateway', hrTab: decodeURIComponent(arg || 'overview') };
+  if (prefix === 'module' && arg) return { page: decodeURIComponent(arg), financeTab: 'gateway', hrTab: 'overview' };
+  return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview' };
+}
+
 function App() {
+  const initialRoute = parseRouteHash();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState('Dashboard');
-  const [financeTab, setFinanceTab] = useState('gateway');
-  const [hrTab, setHrTab] = useState('overview');
+  const [page, setPage] = useState(initialRoute.page);
+  const [financeTab, setFinanceTab] = useState(initialRoute.financeTab);
+  const [hrTab, setHrTab] = useState(initialRoute.hrTab);
   const [data, setData] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -300,11 +319,47 @@ function App() {
     void loadPageData(page, false);
   }, [user, page]);
 
+  // SPA History API: keeps browser Back / mobile Back-Swipe inside StockPilot instead of closing the app.
+  useEffect(() => {
+    if (!user || user.role === 'worker') return;
+    if (!window.history.state?.spNav) {
+      const cur = parseRouteHash();
+      window.history.replaceState({ spNav: true, page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview' }, '', '#/');
+      if (cur.page !== 'Dashboard') {
+        window.history.pushState({ spNav: true, ...cur }, '', buildRouteHash(cur.page, cur.financeTab, cur.hrTab));
+      }
+    }
+    const onPopState = (ev) => {
+      const st = ev.state?.spNav ? ev.state : parseRouteHash();
+      setPage(st.page || 'Dashboard');
+      if (st.financeTab) setFinanceTab(st.financeTab);
+      if (st.hrTab) setHrTab(st.hrTab);
+      setError('');
+      setMobileMenu(false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user]);
+
+  function pushRoute(nextPage, nextFinTab = financeTab, nextHrTab = hrTab) {
+    const hash = buildRouteHash(nextPage, nextFinTab, nextHrTab);
+    if (window.location.hash !== hash) {
+      window.history.pushState(
+        { spNav: true, page: nextPage, financeTab: nextFinTab, hrTab: nextHrTab },
+        '',
+        hash,
+      );
+    }
+  }
+
   function openModule(mod) {
     if (!visibleModules.some((m) => m.page === mod.page)) return;
+    const nextFin = mod.page === 'Finance & Tally' && mod.subTab ? mod.subTab : financeTab;
+    const nextHr = mod.page === 'HR & Admin' && mod.subTab ? mod.subTab : hrTab;
     setPage(mod.page);
     if (mod.page === 'Finance & Tally' && mod.subTab) setFinanceTab(mod.subTab);
     if (mod.page === 'HR & Admin' && mod.subTab) setHrTab(mod.subTab);
+    pushRoute(mod.page, nextFin, nextHr);
     setError('');
     setMobileMenu(false);
   }
@@ -620,6 +675,16 @@ function App() {
           </button>
 
           <div className="top-actions">
+            {visibleModules.some((m) => m.page === 'AI PDF Import') && (
+              <button
+                type="button"
+                className="small pill-ai"
+                style={{ border: 'none', borderRadius: 10, padding: '7px 12px', fontWeight: 700 }}
+                onClick={() => openModule({ page: 'AI PDF Import' })}
+              >
+                AI PDF Import
+              </button>
+            )}
             <span className="tag">{user.role.replaceAll('_', ' ')}</span>
             <button
               type="button"
@@ -663,7 +728,7 @@ function App() {
                   {n.stock && <p className="sp-stock-note">{n.stock.name} · Current stock: {n.stock.available} {n.stock.unit}</p>}
                   <small>{date(n.createdAt)}</small>
                   <div>
-                    <button className="small" onClick={() => { setPage(notificationPage(n)); setInboxOpen(false); }}>Open module</button>
+                    <button className="small" onClick={() => { openModule({ page: notificationPage(n) }); setInboxOpen(false); }}>Open module</button>
                     {!n.readAt && <button className="small" onClick={() => markRead(n)}>Mark read</button>}
                   </div>
                 </div>
@@ -680,7 +745,7 @@ function App() {
               <p>{popup.message}</p>
               <small>{date(popup.createdAt)}</small>
               <div className="workflow-actions">
-                <button className="primary" onClick={async () => { setPage(notificationPage(popup)); await markRead(popup); }}>Acknowledge &amp; open</button>
+                <button className="primary" onClick={async () => { openModule({ page: notificationPage(popup) }); await markRead(popup); }}>Acknowledge &amp; open</button>
                 <button className="small" onClick={() => markRead(popup)}>Dismiss</button>
               </div>
             </section>
@@ -704,11 +769,34 @@ function App() {
         )}
 
         {page === 'Finance & Tally' && (
-          <FinanceSuite activeTab={financeTab} onTabChange={setFinanceTab} request={request} products={products} featureFlags={featureFlags} company={data.company?.company} />
+          <FinanceSuite
+            activeTab={financeTab}
+            onTabChange={(nextTab) => {
+              setFinanceTab(nextTab);
+              pushRoute('Finance & Tally', nextTab, hrTab);
+            }}
+            request={request}
+            products={products}
+            featureFlags={featureFlags}
+            company={data.company?.company}
+          />
         )}
 
         {page === 'HR & Admin' && (
-          <HRAdminSuite activeTab={hrTab} onTabChange={setHrTab} request={request} featureFlags={featureFlags} company={data.company?.company} />
+          <HRAdminSuite
+            activeTab={hrTab}
+            onTabChange={(nextTab) => {
+              setHrTab(nextTab);
+              pushRoute('HR & Admin', financeTab, nextTab);
+            }}
+            request={request}
+            featureFlags={featureFlags}
+            company={data.company?.company}
+          />
+        )}
+
+        {page === 'AI PDF Import' && (
+          <DocumentImportPage request={request} onNavigate={openModule} />
         )}
         </Suspense>
 

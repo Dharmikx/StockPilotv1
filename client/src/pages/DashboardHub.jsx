@@ -85,6 +85,11 @@ export default function DashboardHub({
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {visibleModules.some((m) => m.page === 'AI PDF Import') && (
+            <button type="button" className="welcome-cta" style={{ background: '#4f46e5', color: '#fff', border: 'none' }} onClick={() => jump('AI PDF Import')}>
+              AI PDF Import
+            </button>
+          )}
           <button type="button" className="welcome-cta" onClick={onOpenSearch}>
             <Search size={15} /> Find Module
           </button>

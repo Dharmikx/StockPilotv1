@@ -528,3 +528,85 @@ footer { font-size: 11px; color: #64748b; text-align: center; margin: 32px 0 12p
   border: 1px solid #cbd5e1;
 }
 
+/* Flagship UI/UX Polish & AI PDF Studio */
+.erp-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+}
+.panel {
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.panel:hover {
+  border-color: #cbd5e1;
+}
+.pill-ai {
+  background: linear-gradient(135deg, #4f46e5, #2563eb) !important;
+  color: #ffffff !important;
+}
+.pill-learned {
+  background: #ede9fe !important;
+  color: #5b21b6 !important;
+  border: 1px solid #c4b5fd;
+}
+.pill-warn {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border: 1px solid #fcd34d;
+}
+.doc-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.35fr);
+  gap: 18px;
+  align-items: start;
+}
+.doc-preview-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 12px;
+  position: sticky;
+  top: 84px;
+}
+.doc-preview-frame {
+  width: 100%;
+  height: 540px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+}
+.doc-preview-img {
+  width: 100%;
+  max-height: 540px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+}
+.doc-alert-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.doc-alert-ok {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+.doc-alert-warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+.doc-row-new {
+  background: #fffbeb !important;
+}
+@media (max-width: 1040px) {
+  .doc-studio-grid {
+    grid-template-columns: 1fr;
+  }
+  .doc-preview-box {
+    position: static;
+  }
+}
+
