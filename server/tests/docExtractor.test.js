@@ -100,6 +100,15 @@ test('validateRealDocument rejects non-invoice photos (e.g. car image) and Gener
     items: [{ description: 'Test', quantity: 1, rate: 1000 }],
   });
   assert.equal(genericCheck.valid, false);
+
+  const borderedCommaInvoice = validateRealDocument({
+    isValidDocument: true,
+    seller: { name: 'Universal Enterprises' },
+    buyer: { name: 'Venkateshwara Softwares' },
+    grandTotal: '1,39,725.00',
+    items: [{ description: 'TVS MSP 245 80 Col Printer', quantity: '12 Nos', rate: '9,100.00' }],
+  });
+  assert.equal(borderedCommaInvoice.valid, true);
 });
 
 test('matchExtractedDocument derives GST/VAT % from bottom tax totals & HSN summary when omitted on item row', () => {
