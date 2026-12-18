@@ -465,7 +465,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                 <tbody>
                   {vEntries.map((row, i) => (
                     <tr key={i}>
-                      <td style={{ width: 85 }}>
+                      <td style={{ minWidth: 105 }}>
                         <select
                           value={row.type}
                           onChange={(e) =>
@@ -476,7 +476,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           <option value="Cr">Cr</option>
                         </select>
                       </td>
-                      <td style={{ minWidth: 210 }}>
+                      <td style={{ minWidth: 240 }}>
                         <SearchSelect
                           required
                           request={request}
@@ -496,7 +496,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           ))}
                         </SearchSelect>
                       </td>
-                      <td style={{ width: 130 }}>
+                      <td style={{ minWidth: 155 }}>
                         <input
                           type="number"
                           min="0.01"
@@ -508,7 +508,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           }
                         />
                       </td>
-                      <td style={{ width: 135 }}>
+                      <td style={{ minWidth: 155 }}>
                         <select
                           value={row.billType}
                           onChange={(e) =>
@@ -520,7 +520,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           ))}
                         </select>
                       </td>
-                      <td style={{ width: 130 }}>
+                      <td style={{ minWidth: 155 }}>
                         <input
                           value={row.billRef}
                           placeholder="INV-01"
@@ -529,7 +529,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           }
                         />
                       </td>
-                      <td style={{ minWidth: 140 }}>
+                      <td style={{ minWidth: 165 }}>
                         <select
                           value={row.costCentreId}
                           onChange={(e) =>
@@ -542,7 +542,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           ))}
                         </select>
                       </td>
-                      <td style={{ width: 130 }}>
+                      <td style={{ minWidth: 160 }}>
                         <input
                           value={row.instrumentNo}
                           placeholder="UTR / Chq"
@@ -831,7 +831,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             <label>
               TDS Section / Amount (₹)
               <div style={{ display: 'flex', gap: 6 }}>
-                <input value={invTdsSec} onChange={(e) => setInvTdsSec(e.target.value)} placeholder="194C" style={{ width: 90 }} />
+                <input value={invTdsSec} onChange={(e) => setInvTdsSec(e.target.value)} placeholder="194C" style={{ minWidth: 110, maxWidth: 140 }} />
                 <input type="number" min="0" step="0.01" value={invTdsAmt} onChange={(e) => setInvTdsAmt(e.target.value)} />
               </div>
             </label>
@@ -858,7 +858,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                   const lineTotal = sub * (1 + (invGstType === 'exempt' ? 0 : Number(l.gstRate || 0)) / 100);
                   return (
                     <tr key={i}>
-                      <td style={{ minWidth: 190 }}>
+                      <td style={{ minWidth: 220 }}>
                         <SearchSelect
                           name="productId"
                           request={request}
@@ -894,20 +894,20 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           ))}
                         </SearchSelect>
                       </td>
-                      <td style={{ minWidth: 170 }}>
+                      <td style={{ minWidth: 220 }}>
                         <input
                           required
                           value={l.description}
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, description: e.target.value } : r)))}
                         />
                       </td>
-                      <td style={{ width: 95 }}>
+                      <td style={{ minWidth: 130 }}>
                         <input
                           value={l.hsnCode}
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, hsnCode: e.target.value } : r)))}
                         />
                       </td>
-                      <td style={{ width: 85 }}>
+                      <td style={{ minWidth: 120 }}>
                         <input
                           type="number"
                           min="0.01"
@@ -917,7 +917,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, quantity: e.target.value } : r)))}
                         />
                       </td>
-                      <td style={{ width: 110 }}>
+                      <td style={{ minWidth: 145 }}>
                         <input
                           type="number"
                           min="0"
@@ -927,7 +927,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, rate: e.target.value } : r)))}
                         />
                       </td>
-                      <td style={{ width: 80 }}>
+                      <td style={{ minWidth: 110 }}>
                         <input
                           type="number"
                           min="0"
@@ -936,12 +936,12 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, discountPercent: e.target.value } : r)))}
                         />
                       </td>
-                      <td style={{ width: 80 }}>
+                      <td style={{ minWidth: 115 }}>
                         <select
                           value={l.gstRate}
                           onChange={(e) => setInvLines((arr) => arr.map((r, idx) => (idx === i ? { ...r, gstRate: e.target.value } : r)))}
                         >
-                          {[0, 5, 12, 18, 28].map((r) => (
+                          {[0, 3, 4, 5, 12, 12.5, 18, 28].map((r) => (
                             <option key={r} value={r}>{r}%</option>
                           ))}
                         </select>

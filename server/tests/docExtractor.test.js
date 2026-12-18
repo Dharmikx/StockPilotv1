@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchExtractedDocument, buildVendorKey } from '../src/lib/docExtractor.js';
+import { matchExtractedDocument, validateRealDocument, buildVendorKey } from '../src/lib/docExtractor.js';
 
 test('matchExtractedDocument prioritizes user preference over printed TAX INVOICE header and detects missing supplier & products', () => {
   const extracted = {
@@ -81,4 +81,50 @@ test('matchExtractedDocument applies self-learning vendor preference and item SK
   assert.equal(result.items[0].matched, true);
   assert.equal(result.items[0].learnedAlias, true);
   assert.equal(result.items[0].productId, 'prod1');
+});
+
+test('validateRealDocument rejects non-invoice photos (e.g. car image) and Generic Limited hallucinations', () => {
+  const carCheck = validateRealDocument({
+    isValidDocument: false,
+    rejectionReason: 'Photo shows a car, not an invoice or bill.',
+    items: [],
+  });
+  assert.equal(carCheck.valid, false);
+  assert.match(carCheck.reason, /car/i);
+
+  const genericCheck = validateRealDocument({
+    isValidDocument: true,
+    seller: { name: 'Generic Limited' },
+    buyer: { name: '' },
+    grandTotal: 1000,
+    items: [{ description: 'Test', quantity: 1, rate: 1000 }],
+  });
+  assert.equal(genericCheck.valid, false);
+});
+
+test('matchExtractedDocument derives GST/VAT % from bottom tax totals & HSN summary when omitted on item row', () => {
+  const result = matchExtractedDocument({
+    extracted: {
+      isValidDocument: true,
+      detectedHeader: 'TAX INVOICE',
+      documentNumber: 'INV-100',
+      date: '2026-07-31',
+      seller: { name: 'Prime Engineering' },
+      buyer: { name: 'ABC Industries' },
+      gstType: 'intra',
+      taxableTotal: 10000,
+      cgstTotal: 900,
+      sgstTotal: 900,
+      grandTotal: 11800,
+      hsnSummary: [{ hsnCode: '458756', taxRate: 18 }],
+      items: [
+        { description: 'Throttle Cable', quantity: '100', unit: 'PCS', rate: '100', gstRate: 0 },
+      ],
+    },
+    products: [{ _id: 'p1', name: 'Throttle Cable', sku: 'TC-1', unit: 'pcs' }],
+  });
+  assert.equal(result.items[0].hsnCode, '458756');
+  assert.equal(result.items[0].quantity, 100);
+  assert.equal(result.items[0].rate, 100);
+  assert.equal(result.items[0].gstRate, 18);
 });

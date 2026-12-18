@@ -679,10 +679,10 @@ function App() {
               <button
                 type="button"
                 className="small pill-ai"
-                style={{ border: 'none', borderRadius: 10, padding: '7px 12px', fontWeight: 700 }}
+                style={{ borderRadius: 8, padding: '7px 12px', fontWeight: 600 }}
                 onClick={() => openModule({ page: 'AI PDF Import' })}
               >
-                AI PDF Import
+                Import Bill / PDF
               </button>
             )}
             <span className="tag">{user.role.replaceAll('_', ' ')}</span>

@@ -36,6 +36,15 @@ function tokenSimilarity(a, b) {
 const EXTRACTION_SCHEMA = {
   type: Type.OBJECT,
   properties: {
+    isValidDocument: {
+      type: Type.BOOLEAN,
+      description: 'TRUE only if the image/PDF is a real commercial bill, tax invoice, purchase bill, sales order, purchase order, delivery challan, receipt, or credit/debit note. FALSE for photos of cars, people, scenery, random objects, blank/unreadable images.',
+    },
+    rejectionReason: {
+      type: Type.STRING,
+      description: 'If isValidDocument is false, brief explanation of what the image actually shows (e.g. "Photo of a car, not an invoice or bill").',
+    },
+    documentConfidence: { type: Type.NUMBER, description: 'Confidence 0-100 that this is a valid invoice/order/challan' },
     detectedHeader: { type: Type.STRING, description: 'Exact heading printed at top e.g. TAX INVOICE, SALES INVOICE, DELIVERY CHALLAN, PURCHASE ORDER' },
     softwareDetected: { type: Type.STRING, description: 'Accounting/ERP layout e.g. Tally ERP 9, Tally Prime, Zoho Books, Busy, Marg, SAP, Custom PDF' },
     documentNumber: { type: Type.STRING, description: 'Invoice / Order / Challan number' },
@@ -52,7 +61,6 @@ const EXTRACTION_SCHEMA = {
         phone: { type: Type.STRING },
         email: { type: Type.STRING },
       },
-      required: ['name'],
     },
     buyer: {
       type: Type.OBJECT,
@@ -64,7 +72,6 @@ const EXTRACTION_SCHEMA = {
         phone: { type: Type.STRING },
         email: { type: Type.STRING },
       },
-      required: ['name'],
     },
     gstType: { type: Type.STRING, description: 'Must be one of: intra, inter, exempt' },
     placeOfSupply: { type: Type.STRING },
@@ -75,6 +82,18 @@ const EXTRACTION_SCHEMA = {
     otherTaxTotal: { type: Type.NUMBER, description: 'Any VAT, Additional VAT, Cess or other tax if non-GST invoice' },
     grandTotal: { type: Type.NUMBER },
     notes: { type: Type.STRING },
+    hsnSummary: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          hsnCode: { type: Type.STRING },
+          taxRate: { type: Type.NUMBER },
+          taxableValue: { type: Type.NUMBER },
+          taxAmount: { type: Type.NUMBER },
+        },
+      },
+    },
     items: {
       type: Type.ARRAY,
       items: {
@@ -82,12 +101,12 @@ const EXTRACTION_SCHEMA = {
         properties: {
           description: { type: Type.STRING, description: 'Product/item name excluding serial/batch sub-lines' },
           sku: { type: Type.STRING, description: 'Part code / SKU if explicitly printed, else empty' },
-          hsnCode: { type: Type.STRING },
-          quantity: { type: Type.NUMBER },
-          unit: { type: Type.STRING },
-          rate: { type: Type.NUMBER },
+          hsnCode: { type: Type.STRING, description: '4-8 digit HSN/SAC code from item row or HSN summary table' },
+          quantity: { type: Type.NUMBER, description: 'Numeric quantity only (e.g. 100 from "100 PCS", 3 from "3.000 Nos")' },
+          unit: { type: Type.STRING, description: 'Unit of measure e.g. PCS, Box, Nos, Kg, Meter' },
+          rate: { type: Type.NUMBER, description: 'Unit rate before tax' },
           discountPercent: { type: Type.NUMBER },
-          gstRate: { type: Type.NUMBER, description: 'Total tax percentage on this item (e.g. CGST 9% + SGST 9% = 18; or IGST 18 = 18; or VAT %)' },
+          gstRate: { type: Type.NUMBER, description: 'Combined tax percentage (e.g. CGST 9% + SGST 9% => 18; IGST 18% => 18; VAT 5% => 5)' },
           taxableAmount: { type: Type.NUMBER },
           cgst: { type: Type.NUMBER },
           sgst: { type: Type.NUMBER },
@@ -95,12 +114,59 @@ const EXTRACTION_SCHEMA = {
           lineTotal: { type: Type.NUMBER },
           serialOrNotes: { type: Type.STRING, description: 'Any sub-lines under the item like serial numbers or batch codes' },
         },
-        required: ['description', 'quantity', 'rate'],
       },
     },
   },
-  required: ['detectedHeader', 'documentNumber', 'date', 'seller', 'buyer', 'gstType', 'grandTotal', 'items'],
+  required: ['isValidDocument'],
 };
+
+const PLACEHOLDER_RE = /^(generic(\s+(limited|ltd|corp|company|inc|pvt))?|unknown(\s+party)?|sample(\s+company)?|placeholder|test\s+company|n\/a|none)$/i;
+
+export function validateRealDocument(extracted) {
+  if (!extracted || extracted.isValidDocument === false) {
+    return {
+      valid: false,
+      reason:
+        extracted?.rejectionReason ||
+        'No invoice, sales order, or delivery challan details found in the uploaded file.',
+    };
+  }
+
+  const sellerName = String(extracted.seller?.name || '').trim();
+  const buyerName = String(extracted.buyer?.name || '').trim();
+  const items = Array.isArray(extracted.items)
+    ? extracted.items.filter((x) => String(x?.description || '').trim().length > 0)
+    : [];
+
+  if (!items.length) {
+    return {
+      valid: false,
+      reason: 'No product line items were detected in this image/PDF. Upload a clear invoice, order, or challan.',
+    };
+  }
+
+  const hasValidParty =
+    (sellerName && !PLACEHOLDER_RE.test(sellerName)) ||
+    (buyerName && !PLACEHOLDER_RE.test(buyerName));
+  if (!hasValidParty) {
+    return {
+      valid: false,
+      reason: 'No supplier or buyer name was found on this document.',
+    };
+  }
+
+  const hasNumericContent =
+    Number(extracted.grandTotal || 0) > 0 ||
+    items.some((it) => Number(it.quantity || 0) > 0 && Number(it.rate || 0) >= 0);
+  if (!hasNumericContent) {
+    return {
+      valid: false,
+      reason: 'No readable item quantities, rates, or invoice amounts were found.',
+    };
+  }
+
+  return { valid: true, reason: '' };
+}
 
 export async function extractDocumentWithGemini({ buffer, mimeType, company, learnings = [] }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
@@ -120,17 +186,20 @@ export async function extractDocumentWithGemini({ buffer, mimeType, company, lea
   }));
 
   const prompt = [
-    'You are an expert Indian manufacturing & Tally/ERP financial document extractor.',
-    `Our company (receiving/uploading this document) is: "${company?.name || 'Our Company'}" (GSTIN: ${company?.gstNumber || 'N/A'}, Address: ${company?.address || 'N/A'}).`,
-    'Rules:',
-    '1. Extract EVERY field accurately regardless of format (Tally ERP 9, Tally Prime 3.0, Zoho, Busy, Marg, SAP, or custom scanned PDFs/images).',
-    '2. Keep seller (issuer printed at top/header) strictly separate from buyer (Bill To / Consignee). Do NOT confuse buyer GSTIN with seller GSTIN.',
-    '3. In Tally/ERP tables, serial numbers or batch codes printed directly below an item name (e.g. "12433, 12242..." or "A-123456") belong in `serialOrNotes` of that item — NEVER treat serial lines as separate line items.',
-    '4. Convert all dates (e.g. "5-May-2014", "31-Jul-23", "19/07/2026") to ISO format YYYY-MM-DD.',
-    '5. Strip commas from Indian numbers (e.g. "3,60,000.00" -> 360000).',
-    '6. For gstType: use "inter" if IGST > 0 or seller & buyer states differ; "intra" if CGST/SGST or VAT present; "exempt" if tax is zero.',
-    '7. If tax is legacy VAT/CST instead of CGST/SGST/IGST, compute the combined tax % into gstRate and put VAT amount in otherTaxTotal so lineTotals sum cleanly.',
-    learnedSummary.length ? `Previously verified vendor mappings from this company:\n${JSON.stringify(learnedSummary)}` : '',
+    'You are a strict, accurate Indian manufacturing & Tally/ERP financial document OCR extractor.',
+    `Our company (uploading this file) is: "${company?.name || 'Our Company'}" (GSTIN: ${company?.gstNumber || 'N/A'}).`,
+    'CRITICAL VALIDATION RULE FIRST:',
+    '- First decide `isValidDocument`: ONLY set `true` if the image or PDF is genuinely a bill, tax invoice, sales/purchase order, delivery challan, receipt, or credit/debit note.',
+    '- If it is a photo of a car, vehicle, person, scenery, selfie, meme, blank screen, or contains NO supplier/buyer/line items, you MUST set `isValidDocument: false`, state why in `rejectionReason`, set `items: []`, and leave seller/buyer names empty. NEVER invent fake company names like "Generic Limited".',
+    'EXTRACTION RULES (when isValidDocument is true):',
+    '1. Extract EVERY line item accurately regardless of software format (Tally ERP 9, Tally Prime, Zoho, Busy, Marg, SAP, custom PDF).',
+    '2. Keep seller (issuer at top/header) separate from buyer (Bill To / Consignee). Do NOT confuse buyer GSTIN with seller GSTIN.',
+    '3. In Tally/ERP tables, serial/batch numbers printed below an item name belong in `serialOrNotes` of that item — never create fake items for serial numbers.',
+    '4. ALWAYS extract `hsnCode` (from item HSN/SAC column or bottom HSN Summary table), `quantity` (number only, e.g. 100), `unit` (e.g. PCS, Box, Nos, Kg), `rate` (per-unit price before tax), and `gstRate` (total combined % like CGST 9% + SGST 9% => 18, or VAT 4% => 4).',
+    '5. Convert all dates (e.g. "5-May-2014", "31-Jul-23") to YYYY-MM-DD and strip commas from numbers ("3,60,000.00" => 360000).',
+    '6. Set gstType: "inter" if IGST > 0 or states differ; "intra" if CGST/SGST or local VAT present; "exempt" if tax is 0.',
+    '7. If tax (e.g. CGST 900 + SGST 900 or Output VAT 12.5%) is only shown at the bottom total section, put totals in cgstTotal/sgstTotal/igstTotal/otherTaxTotal AND set each item gstRate accordingly.',
+    learnedSummary.length ? `Previously verified vendor mappings:\n${JSON.stringify(learnedSummary)}` : '',
   ].filter(Boolean).join('\n');
 
   const primaryModel = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
@@ -237,8 +306,23 @@ export function matchExtractedDocument({
     null;
 
   const aliases = learnedProfile?.itemAliases || [];
+  const hsnList = Array.isArray(extracted.hsnSummary) ? extracted.hsnSummary : [];
+  const defaultHsn = hsnList[0]?.hsnCode ? String(hsnList[0].hsnCode).trim() : '';
 
-  const matchedItems = (extracted.items || []).map((item, idx) => {
+  const rawItems = extracted.items || [];
+  const sumRawTaxable = rawItems.reduce((s, it) => s + Number(it.taxableAmount || Number(it.quantity || 0) * Number(it.rate || 0)), 0);
+  const invTaxable = Number(extracted.taxableTotal || 0) || sumRawTaxable;
+  const invTaxSum = Number(extracted.cgstTotal || 0) + Number(extracted.sgstTotal || 0) + Number(extracted.igstTotal || 0) + Number(extracted.otherTaxTotal || 0);
+  let fallbackGstRate = 0;
+  if (invTaxable > 0 && invTaxSum > 0) {
+    const rawPct = Math.round((invTaxSum / invTaxable) * 10000) / 100;
+    const snap = [0, 3, 5, 12, 18, 28].find((g) => Math.abs(g - rawPct) <= 0.25);
+    fallbackGstRate = snap != null ? snap : rawPct;
+  } else if (hsnList[0]?.taxRate > 0) {
+    fallbackGstRate = Number(hsnList[0].taxRate);
+  }
+
+  const matchedItems = rawItems.map((item, idx) => {
     const rawDesc = String(item.description || '').trim();
     const rawSku = String(item.sku || '').trim().toUpperCase();
     const aliasHit = aliases.find((a) => cleanStr(a.rawDescription) === cleanStr(rawDesc));
@@ -259,28 +343,44 @@ export function matchExtractedDocument({
         null;
     }
 
-    const qty = Number(item.quantity || 1);
-    const rate = Number(item.rate || 0);
+    const qty = Number(String(item.quantity ?? '1').replace(/[^0-9.]/g, '')) || 1;
+    let rate = Number(String(item.rate ?? '0').replace(/[^0-9.]/g, '')) || 0;
     const disc = Number(item.discountPercent || 0);
-    const computedTaxable = Math.round(qty * rate * (1 - disc / 100) * 100) / 100;
-    const taxableAmount = Number(item.taxableAmount || computedTaxable);
-    let gstRate = Number(item.gstRate ?? 0);
+    let taxableAmount = Number(String(item.taxableAmount ?? '0').replace(/[^0-9.]/g, '')) || 0;
+    if (!rate && taxableAmount > 0 && qty > 0) {
+      rate = Math.round((taxableAmount / (qty * (1 - disc / 100))) * 100) / 100;
+    }
+    if (!taxableAmount) {
+      taxableAmount = Math.round(qty * rate * (1 - disc / 100) * 100) / 100;
+    }
+
+    const hsnCode = String(item.hsnCode || aliasHit?.hsnCode || defaultHsn || '').trim();
+    const hsnMatch = hsnCode ? hsnList.find((h) => String(h.hsnCode || '').trim() === hsnCode) : null;
+
+    let gstRate = Number(item.gstRate || 0);
     if (!gstRate && taxableAmount > 0) {
       const taxSum = Number(item.cgst || 0) + Number(item.sgst || 0) + Number(item.igst || 0);
-      if (taxSum > 0) gstRate = Math.round((taxSum / taxableAmount) * 100);
+      if (taxSum > 0) {
+        const pct = Math.round((taxSum / taxableAmount) * 10000) / 100;
+        const snap = [0, 3, 5, 12, 18, 28].find((g) => Math.abs(g - pct) <= 0.25);
+        gstRate = snap != null ? snap : pct;
+      }
     }
+    if (!gstRate && hsnMatch?.taxRate > 0) gstRate = Number(hsnMatch.taxRate);
+    if (!gstRate && aliasHit?.gstRate > 0) gstRate = Number(aliasHit.gstRate);
+    if (!gstRate && extracted.gstType !== 'exempt' && fallbackGstRate > 0) gstRate = fallbackGstRate;
 
     return {
       index: idx,
       rawDescription: rawDesc,
       description: product ? product.name : rawDesc,
       suggestedSku: rawSku || (rawDesc.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'ITEM') + '-' + String(100 + idx),
-      hsnCode: String(aliasHit?.hsnCode || item.hsnCode || ''),
+      hsnCode,
       quantity: qty,
-      unit: normalizeUnit(aliasHit?.unit || item.unit || product?.unit || 'pcs'),
+      unit: normalizeUnit(item.unit || aliasHit?.unit || product?.unit || 'pcs'),
       rate,
       discountPercent: disc,
-      gstRate: aliasHit?.gstRate ?? gstRate,
+      gstRate,
       taxableAmount,
       cgst: Number(item.cgst || 0),
       sgst: Number(item.sgst || 0),

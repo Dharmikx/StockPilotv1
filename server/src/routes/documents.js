@@ -27,6 +27,7 @@ import { isCloudinaryConfigured, uploadBufferToCloudinary } from '../lib/cloudin
 import {
   isGeminiConfigured,
   extractDocumentWithGemini,
+  validateRealDocument,
   matchExtractedDocument,
   buildVendorKey,
   normalizeUnit,
@@ -107,20 +108,25 @@ router.post(
       ExtractionLearning.find({ organizationId }).sort({ correctionCount: -1, lastUsedAt: -1 }).limit(20).lean(),
     ]);
 
-    const [cloud, raw] = await Promise.all([
-      uploadBufferToCloudinary({
-        buffer: req.file.buffer,
-        filename: req.file.originalname,
-        mimeType: req.file.mimetype,
-        folder: `stockpilot/${organizationId}/documents`,
-      }),
-      extractDocumentWithGemini({
-        buffer: req.file.buffer,
-        mimeType: req.file.mimetype,
-        company,
-        learnings,
-      }),
-    ]);
+    // Extract and validate FIRST before uploading to Cloudinary or saving anything to MongoDB
+    const raw = await extractDocumentWithGemini({
+      buffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      company,
+      learnings,
+    });
+
+    const validation = validateRealDocument(raw);
+    if (!validation.valid) {
+      bad(validation.reason, 422);
+    }
+
+    const cloud = await uploadBufferToCloudinary({
+      buffer: req.file.buffer,
+      filename: req.file.originalname,
+      mimeType: req.file.mimetype,
+      folder: `stockpilot/${organizationId}/documents`,
+    });
 
     const matched = matchExtractedDocument({
       extracted: raw,

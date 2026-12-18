@@ -260,15 +260,15 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                         ))}
                       </SearchSelect>
                     </td>
-                    <td style={{ width: 95 }}>
+                    <td style={{ minWidth: 120 }}>
                       <input type="number" min="0" step="any" value={m.quantityPerUnit} onChange={(e) => updateMat(idx, 'quantityPerUnit', e.target.value)} />
                     </td>
-                    <td style={{ width: 90 }}>
+                    <td style={{ minWidth: 115 }}>
                       <select value={m.unit} onChange={(e) => updateMat(idx, 'unit', e.target.value)}>
                         {['pcs', 'kg', 'gram', 'meter', 'box', 'liter', 'set'].map((u) => <option key={u}>{u}</option>)}
                       </select>
                     </td>
-                    <td style={{ width: 85 }}>
+                    <td style={{ minWidth: 115 }}>
                       <input type="number" min="0" max="100" step="0.5" value={m.wastagePercent} onChange={(e) => updateMat(idx, 'wastagePercent', e.target.value)} />
                     </td>
                     <td style={{ minWidth: 160 }}>
@@ -418,13 +418,13 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                               placeholder="e.g. ER32-16mm Collet / CNMG120408"
                             />
                           </td>
-                          <td style={{ width: 85 }}>
+                          <td style={{ minWidth: 120 }}>
                             <input type="number" min="0" step="any" value={r.quantity} onChange={(e) => updateRes(opIdx, resIdx, 'quantity', e.target.value)} />
                           </td>
-                          <td style={{ width: 95 }}>
+                          <td style={{ minWidth: 130 }}>
                             <input type="number" min="0" value={r.toolLifeQty} onChange={(e) => updateRes(opIdx, resIdx, 'toolLifeQty', e.target.value)} placeholder="e.g. 200" />
                           </td>
-                          <td style={{ minWidth: 130 }}>
+                          <td style={{ minWidth: 165 }}>
                             <input value={r.notes} onChange={(e) => updateRes(opIdx, resIdx, 'notes', e.target.value)} placeholder="Holder T01 / pocket 3" />
                           </td>
                           <td>

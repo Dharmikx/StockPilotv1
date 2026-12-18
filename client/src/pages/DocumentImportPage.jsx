@@ -1,647 +1,1047 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ScanLine,
+  FileText,
   Upload,
   CheckCircle2,
   AlertTriangle,
-  Sparkles,
-  FileText,
   ExternalLink,
   Trash2,
-  RefreshCw,
+  Plus,
   Building2,
   Package,
+  RefreshCw,
 } from 'lucide-react';
 import { API_BASE } from '../lib/api.js';
-import SearchSelect from '../components/SearchSelect.jsx';
-
-const money = (n) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(n || 0));
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN') : '—');
 
 const DOC_TYPES = [
-  ['purchase_bill', 'Purchase Bill / Vendor Tax Invoice (Tally F9)', 'Use this when a supplier sends you a TAX INVOICE / SALES INVOICE — posts as our Purchase Voucher.'],
-  ['material_inward', 'Material Inward Challan (IQC Lot)', 'Records incoming material lots for Quality inspection without booking a purchase voucher.'],
-  ['sales_order', 'Customer Sales Order (Customer PO)', 'Creates confirmed Sales Order(s) with quantity, rate & pending value.'],
-  ['sales_invoice', 'Our Sales Tax Invoice (Tally F8)', 'Posts an outward Sales Tax Invoice voucher for a customer.'],
+  { id: 'purchase_bill', label: 'Purchase Bill', short: 'Purchase' },
+  { id: 'sales_invoice', label: 'Sales Invoice', short: 'Sales Inv' },
+  { id: 'sales_order', label: 'Sales Order', short: 'Sales Order' },
+  { id: 'material_inward', label: 'Material Inward Challan', short: 'Inward Challan' },
 ];
 
-export default function DocumentImportPage({ request, onNavigate }) {
-  const [state, setState] = useState(null);
-  const [file, setFile] = useState(null);
-  const [preDocType, setPreDocType] = useState('purchase_bill');
-  const [activeDoc, setActiveDoc] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [receiveStock, setReceiveStock] = useState(false);
-  const [warehouseId, setWarehouseId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const [notice, setNotice] = useState('');
-  const [postResult, setPostResult] = useState(null);
+const PRODUCT_CATEGORIES = [
+  ['raw_material', 'Raw Material'],
+  ['manufactured', 'Manufactured Part'],
+  ['customer_owned', 'Customer Supplied Material'],
+  ['consumable', 'Consumable / Coolant / Oil'],
+  ['machine_spare', 'Machine Spare'],
+  ['miscellaneous', 'Tooling / Packaging / Misc'],
+  ['stationery', 'Office Stationery'],
+];
 
-  async function loadAll() {
-    setBusy(true);
-    setErr('');
+const BASE_TAX_RATES = [0, 3, 4, 5, 12, 12.5, 18, 28];
+const BASE_UNITS = ['pcs', 'nos', 'box', 'kg', 'gram', 'meter', 'set', 'liter'];
+
+const money = (n) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(n) || 0);
+
+const toDateInput = (val) => {
+  if (!val) return new Date().toISOString().slice(0, 10);
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString().slice(0, 10) : d.toISOString().slice(0, 10);
+};
+
+function buildReviewState(doc, extractedOverride) {
+  const m = extractedOverride || doc?.matchedDraft || {};
+  const r = doc?.extractedRaw || {};
+  const userDocType = m.userDocumentType || doc?.userDocumentType || 'purchase_bill';
+  const partySrc = m.party || {};
+
+  const isSupplierFlow = userDocType === 'purchase_bill';
+  const hasMatch = isSupplierFlow ? Boolean(partySrc.supplierId) : Boolean(partySrc.customerId);
+
+  const items = (m.items?.length ? m.items : r.items || []).map((it) => {
+    const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
+    const rate = Number(it.rate) >= 0 ? Number(it.rate) : 0;
+    const gstRate = Number.isFinite(Number(it.gstRate)) && Number(it.gstRate) >= 0 ? Number(it.gstRate) : 0;
+    return {
+      rawDescription: it.rawDescription || it.description || '',
+      description: it.description || it.rawDescription || '',
+      productId: it.productId || '',
+      createProduct: typeof it.createProduct === 'boolean' ? it.createProduct : !it.productId,
+      suggestedSku: it.suggestedSku || '',
+      newProductCategory: it.newProductCategory || 'raw_material',
+      hsnCode: it.hsnCode || '',
+      quantity: qty,
+      unit: (it.unit || 'pcs').toLowerCase(),
+      rate,
+      discountPercent: Number(it.discountPercent || 0),
+      gstRate,
+      matchConfidence: it.matchConfidence || (it.productId ? 'exact' : 'new'),
+    };
+  });
+
+  return {
+    userDocumentType: userDocType,
+    documentNumber: m.documentNumber || r.documentNumber || `DOC-${Date.now().toString().slice(-6)}`,
+    referenceNumber: m.referenceNumber || r.referenceNumber || '',
+    date: toDateInput(m.date || r.date),
+    dueDate: m.dueDate || r.dueDate ? toDateInput(m.dueDate || r.dueDate) : '',
+    gstType: m.gstType || 'intra',
+    placeOfSupply: m.placeOfSupply || r.placeOfSupply || '',
+    notes: m.notes || r.notes || '',
+    receiveStock: userDocType === 'purchase_bill',
+    warehouseId: '',
+    party: {
+      name: partySrc.name || r.partyName || '',
+      gstin: partySrc.gstin || r.partyGstin || '',
+      state: partySrc.state || r.partyState || '',
+      address: partySrc.address || r.partyAddress || '',
+      phone: partySrc.phone || r.partyPhone || '',
+      email: partySrc.email || r.partyEmail || '',
+      createParty: typeof partySrc.createParty === 'boolean' ? partySrc.createParty : !hasMatch,
+      supplierId: partySrc.supplierId || '',
+      customerId: partySrc.customerId || '',
+      ledgerId: partySrc.ledgerId || '',
+    },
+    items: items.length
+      ? items
+      : [
+          {
+            rawDescription: '',
+            description: '',
+            productId: '',
+            createProduct: true,
+            suggestedSku: '',
+            newProductCategory: 'raw_material',
+            hsnCode: '',
+            quantity: 1,
+            unit: 'pcs',
+            rate: 0,
+            discountPercent: 0,
+            gstRate: 18,
+            matchConfidence: 'new',
+          },
+        ],
+  };
+}
+
+export default function DocumentImportPage({ request, onNavigate }) {
+  const [state, setState] = useState({
+    items: [],
+    learnings: [],
+    suppliers: [],
+    customers: [],
+    products: [],
+    warehouses: [],
+    ledgers: [],
+    configured: { cloudinary: false, gemini: false },
+  });
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [uploadAsType, setUploadAsType] = useState('purchase_bill');
+  const [activeDoc, setActiveDoc] = useState(null);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState('');
+  const [banner, setBanner] = useState(null);
+
+  const loadData = async (selectId = null) => {
+    setLoading(true);
     try {
       const res = await request('/documents');
       setState(res);
-      if (!warehouseId && res.warehouses?.length) setWarehouseId(res.warehouses[0]._id);
+      const target = selectId
+        ? res.items.find((x) => x._id === selectId)
+        : activeDoc
+        ? res.items.find((x) => x._id === activeDoc._id)
+        : res.items.find((x) => x.status === 'extracted');
+      if (target && (!activeDoc || selectId || target._id === activeDoc._id)) {
+        setActiveDoc(target);
+        if (target.status !== 'posted') {
+          setForm(buildReviewState(target));
+        }
+      }
     } catch (e) {
-      setErr(e.message);
+      setError(e.message);
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
-  }
+  };
 
   useEffect(() => {
-    loadAll();
+    loadData();
   }, []);
 
-  async function handleExtract(e) {
+  const handleExtract = async (e) => {
     e.preventDefault();
-    if (!file) {
-      setErr('Choose a PDF, JPG, PNG, or WEBP invoice/order/challan file first.');
+    if (!selectedFile) {
+      setError('Select a PDF or invoice image (JPG, PNG, WEBP) first.');
       return;
     }
-    setBusy(true);
-    setErr('');
-    setNotice('');
-    setPostResult(null);
+    setError('');
+    setBanner(null);
+    setUploading(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
-      fd.append('userDocumentType', preDocType);
-
-      const response = await fetch(`${API_BASE}/documents/extract`, {
+      fd.append('file', selectedFile);
+      fd.append('userDocumentType', uploadAsType);
+      const resp = await fetch(`${API_BASE}/documents/extract`, {
         method: 'POST',
         credentials: 'include',
         body: fd,
       });
-      const raw = await response.text();
+      const text = await resp.text();
       let payload;
       try {
-        payload = JSON.parse(raw);
+        payload = JSON.parse(text);
       } catch {
-        throw Error(`Upload returned non-JSON (${response.status}): ${raw.slice(0, 120)}`);
+        throw new Error(`Upload failed (${resp.status}): ${text.slice(0, 120)}`);
       }
-      if (!response.ok) throw Error(payload.error || `Extraction failed (${response.status})`);
+      if (!resp.ok) {
+        throw new Error(payload.error || payload.message || `Extraction failed (${resp.status})`);
+      }
 
       setActiveDoc(payload.document);
-      setDraft(payload.extracted);
-      setFile(null);
-      setNotice('Document archived on Cloudinary & extracted with Gemini AI. Please verify before saving.');
-      await loadAll();
-    } catch (e2) {
-      setErr(e2.message);
+      const review = buildReviewState(payload.document, payload.extracted);
+      if (state.warehouses?.length && !review.warehouseId) {
+        review.warehouseId = state.warehouses[0]._id;
+      }
+      setForm(review);
+      setSelectedFile(null);
+      await loadData(payload.document._id);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setBusy(false);
+      setUploading(false);
     }
-  }
+  };
 
-  async function handleConfirm(e) {
+  const handleDocTypeSwitch = (nextType) => {
+    if (!form) return;
+    const isSupp = nextType === 'purchase_bill';
+    const hasExisting = isSupp ? Boolean(form.party.supplierId) : Boolean(form.party.customerId);
+    setForm((prev) => ({
+      ...prev,
+      userDocumentType: nextType,
+      receiveStock: nextType === 'purchase_bill' ? prev.receiveStock : false,
+      party: {
+        ...prev.party,
+        createParty: !hasExisting,
+      },
+    }));
+  };
+
+  const updateItem = (idx, patch) => {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((row, i) => (i === idx ? { ...row, ...patch } : row)),
+    }));
+  };
+
+  const totals = useMemo(() => {
+    if (!form) return { taxable: 0, tax: 0, grand: 0 };
+    return form.items.reduce(
+      (acc, it) => {
+        const sub = Number(it.quantity || 0) * Number(it.rate || 0) * (1 - Number(it.discountPercent || 0) / 100);
+        const tax = form.gstType === 'exempt' ? 0 : (sub * Number(it.gstRate || 0)) / 100;
+        return {
+          taxable: acc.taxable + sub,
+          tax: acc.tax + tax,
+          grand: acc.grand + sub + tax,
+        };
+      },
+      { taxable: 0, tax: 0, grand: 0 },
+    );
+  }, [form]);
+
+  const handleConfirmPost = async (e) => {
     e.preventDefault();
-    if (!activeDoc || !draft) return;
-    setBusy(true);
-    setErr('');
-    setNotice('');
+    if (!activeDoc || !form) return;
+    setError('');
+    setPosting(true);
     try {
       const payload = {
-        userDocumentType: draft.userDocumentType,
-        documentNumber: draft.documentNumber,
-        referenceNumber: draft.referenceNumber || '',
-        date: draft.date,
-        dueDate: draft.dueDate || '',
-        gstType: draft.gstType || 'intra',
-        placeOfSupply: draft.placeOfSupply || '',
-        notes: draft.notes || '',
-        receiveStock: draft.userDocumentType === 'purchase_bill' ? receiveStock : false,
-        warehouseId: receiveStock ? warehouseId : '',
-        party: {
-          name: draft.party?.name || '',
-          gstin: draft.party?.gstin || '',
-          state: draft.party?.state || '',
-          address: draft.party?.address || '',
-          phone: draft.party?.phone || '',
-          email: draft.party?.email || '',
-          createParty: Boolean(draft.party?.createParty),
-          supplierId: draft.party?.supplierId || '',
-          customerId: draft.party?.customerId || '',
-          ledgerId: draft.party?.ledgerId || '',
-        },
-        items: (draft.items || []).map((it) => ({
-          rawDescription: it.rawDescription || it.description,
-          description: it.description,
-          productId: it.productId || '',
-          createProduct: Boolean(it.createProduct && !it.productId),
-          suggestedSku: it.suggestedSku || '',
-          newProductCategory: it.newProductCategory || 'raw_material',
-          hsnCode: it.hsnCode || '',
+        ...form,
+        items: form.items.map((it) => ({
+          ...it,
           quantity: Number(it.quantity || 1),
-          unit: it.unit || 'pcs',
           rate: Number(it.rate || 0),
           discountPercent: Number(it.discountPercent || 0),
           gstRate: Number(it.gstRate || 0),
         })),
       };
-
       const res = await request(`/documents/${activeDoc._id}/confirm`, 'POST', payload);
-      setPostResult(res);
-      setActiveDoc(null);
-      setDraft(null);
-      setNotice(`Verified & saved: ${res.linkedRecordLabel}. AI self-learning memory updated for this party.`);
-      window.dispatchEvent(new CustomEvent('sp-entity-created', { detail: { entityType: 'document_import', doc: res } }));
-      await loadAll();
-    } catch (e2) {
-      setErr(e2.message);
+      setBanner({
+        label: res.linkedRecordLabel,
+        type: res.linkedRecordType,
+        createdSupplier: res.createdSupplier?.name,
+        createdCustomer: res.createdCustomer?.name,
+        createdProducts: (res.createdProducts || []).map((p) => p.name),
+      });
+      setActiveDoc(res.document);
+      await loadData(res.document._id);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setBusy(false);
+      setPosting(false);
     }
-  }
+  };
 
-  const updateItem = (idx, key, val) =>
-    setDraft((prev) => ({
-      ...prev,
-      items: prev.items.map((it, i) => (i === idx ? { ...it, [key]: val } : it)),
-    }));
+  const handleDeleteDoc = async (id) => {
+    try {
+      await request(`/documents/${id}`, 'DELETE');
+      if (activeDoc?._id === id) {
+        setActiveDoc(null);
+        setForm(null);
+      }
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
-  const suppliers = state?.suppliers || [];
-  const customers = state?.customers || [];
-  const products = state?.products || [];
-  const warehouses = state?.warehouses || [];
-  const imports = state?.items || [];
-  const learnings = state?.learnings || [];
-  const isInbound = ['purchase_bill', 'material_inward'].includes(draft?.userDocumentType);
-  const partyPool = isInbound ? suppliers : customers;
+  const handleDeleteLearning = async (id) => {
+    try {
+      await request(`/documents/learning/${id}`, 'DELETE');
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
-  const liveTotals = (draft?.items || []).reduce(
-    (acc, it) => {
-      const sub = Number(it.quantity || 0) * Number(it.rate || 0) * (1 - Number(it.discountPercent || 0) / 100);
-      const tax = draft?.gstType === 'exempt' ? 0 : (sub * Number(it.gstRate || 0)) / 100;
-      return { taxable: acc.taxable + sub, tax: acc.tax + tax, grand: acc.grand + sub + tax };
-    },
-    { taxable: 0, tax: 0, grand: 0 },
-  );
+  const isSupplierMode = form?.userDocumentType === 'purchase_bill';
+  const partyOptions = isSupplierMode ? state.suppliers : state.customers;
+  const partyMatched = isSupplierMode ? Boolean(form?.party.supplierId) : Boolean(form?.party.customerId);
+  const currentDocTypeObj = DOC_TYPES.find((d) => d.id === form?.userDocumentType) || DOC_TYPES[0];
+  const rawGrandTotal = Number(activeDoc?.extractedRaw?.grandTotal || 0);
 
   return (
-    <div className="suite-wrap">
-      <section className="panel suite-header">
-        <div>
-          <span className="eyebrow">GEMINI MULTIMODAL AI · CLOUDINARY ARCHIVE · SELF-LEARNING ERP</span>
-          <h2><ScanLine size={22} /> Smart PDF / Invoice AI Extraction &amp; Auto-Posting</h2>
-          <p className="muted">
-            Upload any supplier bill, Tally/Zoho/Busy/Marg PDF, sales order, or delivery challan. AI extracts line items, checks your masters, asks before creating missing suppliers/products, and learns your format preferences over time.
-          </p>
+    <div style={{ display: 'grid', gap: 18 }}>
+      {/* Clean Upload Bar */}
+      <section className="panel">
+        <div className="section-heading" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+          <div>
+            <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <FileText size={18} /> Bill &amp; Document Capture
+            </h3>
+            <p className="muted">
+              1. Upload invoice PDF or photo &rarr; 2. Verify extracted party, HSN, qty &amp; rates &rarr; 3. Post Purchase Bill, Sales Invoice, Order, or Challan.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className={`pill ${state.configured?.gemini ? 'pill-ok' : 'pill-warn'}`}>
+              OCR Reader: {state.configured?.gemini ? 'Ready' : 'Key Missing'}
+            </span>
+            <span className={`pill ${state.configured?.cloudinary ? 'pill-ok' : 'pill-warn'}`}>
+              File Vault: {state.configured?.cloudinary ? 'Cloudinary Ready' : 'Not Configured'}
+            </span>
+            <button type="button" className="small" onClick={() => loadData()} disabled={loading}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
         </div>
-        <button type="button" className="small" onClick={loadAll} disabled={busy}>
-          <RefreshCw size={14} /> Refresh
-        </button>
+
+        <form onSubmit={handleExtract} style={{ display: 'grid', gap: 14 }}>
+          <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', alignItems: 'end', marginBottom: 0 }}>
+            <label>
+              Save Document As (Your Preference)
+              <select value={uploadAsType} onChange={(e) => setUploadAsType(e.target.value)}>
+                {DOC_TYPES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+              <small className="muted">
+                Vendor bills printed as "Tax Invoice" are usually saved as your <b>Purchase Bill</b>.
+              </small>
+            </label>
+
+            <label>
+              Attach Bill PDF or Image (Max 4 MB)
+              <input
+                type="file"
+                accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+              />
+              <small className="muted">Supports PDF, JPG, PNG, WEBP. Non-invoice photos are rejected automatically.</small>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center' }}>
+              <button type="submit" className="primary" style={{ width: '100%' }} disabled={uploading || !selectedFile}>
+                <Upload size={16} /> {uploading ? 'Reading Document…' : `Upload & Read as ${DOC_TYPES.find((t) => t.id === uploadAsType)?.short}`}
+              </button>
+            </div>
+          </div>
+        </form>
       </section>
 
-      {state?.configured && (!state.configured.cloudinary || !state.configured.gemini) && (
-        <div className="banner" style={{ background: '#fffbeb', border: '1px solid #f59e0b', color: '#92400e', borderRadius: 12, padding: '12px 16px' }}>
-          <AlertTriangle size={16} />{' '}
-          <strong>Server API Keys Required:</strong>{' '}
-          {!state.configured.gemini && 'Add GEMINI_API_KEY '}
-          {!state.configured.cloudinary && 'and CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET '}
-          in <code>server/.env</code> (or Vercel Env Vars) to activate live upload &amp; extraction.
+      {error && (
+        <div className="error banner" style={{ marginBottom: 0 }} onClick={() => setError('')}>
+          <span>{error}</span>
+          <span>&times;</span>
         </div>
       )}
 
-      {err && <div className="error banner" onClick={() => setErr('')}>{err} <span>×</span></div>}
-      {notice && <div className="success-message banner" onClick={() => setNotice('')}>{notice} <span>×</span></div>}
-
-      {postResult && (
-        <section className="panel doc-alert-card doc-alert-ok">
-          <div className="section-heading">
-            <div>
-              <h3><CheckCircle2 size={18} /> Saved to ERP: {postResult.linkedRecordLabel}</h3>
-              <p className="muted">
-                {postResult.createdSupplier && `Created Supplier "${postResult.createdSupplier.name}" + synced Tally Ledger. `}
-                {postResult.createdCustomer && `Created Customer "${postResult.createdCustomer.name}" + synced Tally Ledger. `}
-                {postResult.createdProducts?.length > 0 && `Created ${postResult.createdProducts.length} new Product(s). `}
-                Original file archived in Cloudinary.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {postResult.linkedRecordType === 'Voucher' && (
-                <button type="button" className="primary" onClick={() => onNavigate?.({ page: 'Finance & Tally', subTab: 'invoices' })}>
-                  Open in Finance Invoices
-                </button>
-              )}
-              {postResult.linkedRecordType === 'SalesOrder' && (
-                <button type="button" className="primary" onClick={() => onNavigate?.({ page: 'Sales Orders' })}>
-                  Open Sales Orders
-                </button>
-              )}
-              {postResult.linkedRecordType === 'MaterialLot' && (
-                <button type="button" className="primary" onClick={() => onNavigate?.({ page: 'Material Lots' })}>
-                  Open Material Lots
-                </button>
-              )}
+      {banner && (
+        <section className="panel doc-notice-bar is-ok" style={{ marginBottom: 0 }}>
+          <div>
+            <strong>
+              <CheckCircle2 size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+              Posted {banner.label}
+            </strong>
+            <div className="muted" style={{ marginTop: 4 }}>
+              {banner.createdSupplier && `New Supplier created: ${banner.createdSupplier}. `}
+              {banner.createdCustomer && `New Customer created: ${banner.createdCustomer}. `}
+              {banner.createdProducts?.length > 0 && `New Items created: ${banner.createdProducts.join(', ')}.`}
             </div>
           </div>
+          {onNavigate && (
+            <button
+              type="button"
+              className="small"
+              onClick={() =>
+                onNavigate(
+                  banner.type === 'sales_order'
+                    ? { page: 'Sales Orders' }
+                    : banner.type === 'material_inward'
+                    ? { page: 'Material Inwards' }
+                    : { page: 'Finance & Tally', subTab: 'gst' },
+                )
+              }
+            >
+              Open Module &rarr;
+            </button>
+          )}
         </section>
       )}
 
-      {/* STEP 1: UPLOAD & USER DOCUMENT TYPE PREFERENCE */}
-      <form className="panel form" onSubmit={handleExtract}>
-        <div className="section-heading" style={{ marginBottom: 12 }}>
-          <h3><Upload size={17} /> Step 1 — Upload PDF / Image &amp; Choose Your Document Type</h3>
-          <span className="pill pill-ai"><Sparkles size={13} /> Supports Tally, Busy, Marg, Zoho, SAP &amp; Scanned Bills</span>
-        </div>
-
-        <div className="form-grid">
-          <label style={{ gridColumn: 'span 2' }}>
-            What is this PDF for YOUR company? (User preference takes priority over PDF header) *
-            <select value={preDocType} onChange={(e) => setPreDocType(e.target.value)}>
-              {DOC_TYPES.map(([val, lbl]) => (
-                <option key={val} value={val}>{lbl}</option>
-              ))}
-            </select>
-            <small className="muted" style={{ display: 'block', marginTop: 4 }}>
-              {DOC_TYPES.find((x) => x[0] === preDocType)?.[2]}
-            </small>
-          </label>
-          <label>
-            Upload PDF or Invoice Photo (Max 4 MB) *
-            <input
-              type="file"
-              accept=".pdf,image/png,image/jpeg,image/webp"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-            />
-          </label>
-        </div>
-
-        <button className="primary" disabled={busy || !file}>
-          <Sparkles size={16} /> {busy ? 'Uploading to Cloudinary & Extracting with Gemini AI…' : 'Upload & Extract Data'}
-        </button>
-      </form>
-
-      {/* STEP 2: SIDE-BY-SIDE VERIFICATION & CONFIRMATION WORKBENCH */}
-      {activeDoc && draft && (
+      {/* Verification & Posting Workbench */}
+      {activeDoc && form && (
         <section className="panel">
-          <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 14 }}>
+          <div className="section-heading" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
             <div>
-              <span className="eyebrow">STEP 2 — VERIFY EXTRACTED DATA &amp; CONFIRM MASTER CREATION</span>
-              <h3>Review: {activeDoc.originalFilename}</h3>
+              <h3 style={{ marginBottom: 2 }}>
+                Verify Extracted Details &mdash; {activeDoc.originalFileName}
+              </h3>
+              <span className="muted">
+                Printed header detected: <b>{activeDoc.detectedHeader || 'Invoice'}</b> &middot; Saving to:{' '}
+                <b>{currentDocTypeObj.label}</b>
+              </span>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="pill">PDF Header: <b>{draft.detectedHeader}</b></span>
-              <span className="pill">Format: {draft.softwareDetected}</span>
-              {draft.learnedApplied && <span className="pill pill-learned"><Sparkles size={12} /> Self-Learning Applied ✓</span>}
-              <button type="button" className="small" onClick={() => { setActiveDoc(null); setDraft(null); }}>Close</button>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className={`pill ${activeDoc.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>
+                {activeDoc.status === 'posted' ? 'Posted to ERP' : 'Pending Verification'}
+              </span>
+              {activeDoc.cloudinaryUrl && (
+                <a className="small" href={activeDoc.cloudinaryUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink size={13} /> Open Stored File
+                </a>
+              )}
             </div>
           </div>
 
           <div className="doc-studio-grid">
-            {/* LEFT: LIVE CLOUDINARY PREVIEW */}
+            {/* Left: Original File Viewer */}
             <div className="doc-preview-box">
-              <div className="section-heading" style={{ marginBottom: 8 }}>
-                <strong><FileText size={15} /> Original Uploaded File (Cloudinary)</strong>
-                {activeDoc.cloudinaryUrl && (
-                  <a href={activeDoc.cloudinaryUrl} target="_blank" rel="noreferrer" className="dash-link-btn" style={{ textDecoration: 'none' }}>
-                    Open Full <ExternalLink size={13} />
-                  </a>
-                )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <strong style={{ fontSize: 13 }}>Source Document</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {(Number(activeDoc.fileSizeBytes || 0) / 1024).toFixed(0)} KB
+                </span>
               </div>
-              {activeDoc.mimeType === 'application/pdf' ? (
-                <iframe title="Uploaded PDF Preview" src={activeDoc.cloudinaryUrl} className="doc-preview-frame" />
+              {activeDoc.cloudinaryUrl ? (
+                activeDoc.fileType === 'pdf' ? (
+                  <iframe title="Uploaded Bill PDF" src={activeDoc.cloudinaryUrl} className="doc-preview-frame" />
+                ) : (
+                  <img src={activeDoc.cloudinaryUrl} alt={activeDoc.originalFileName} className="doc-preview-img" />
+                )
               ) : (
-                <img src={activeDoc.cloudinaryUrl} alt="Uploaded invoice" className="doc-preview-img" />
+                <div className="muted" style={{ padding: 24, textAlign: 'center' }}>Preview not available</div>
+              )}
+
+              {activeDoc.status === 'posted' && activeDoc.linkedRecordLabel && (
+                <div className="doc-notice-bar is-ok" style={{ marginTop: 12 }}>
+                  <span>
+                    Posted as <strong>{activeDoc.linkedRecordLabel}</strong>
+                  </span>
+                </div>
               )}
             </div>
 
-            {/* RIGHT: VERIFICATION FORM */}
-            <form onSubmit={handleConfirm} style={{ display: 'grid', gap: 14 }}>
-              {/* User Document Type Confirmation */}
-              <div className="doc-alert-card" style={{ background: '#eff6ff', borderColor: '#93c5fd' }}>
-                <label style={{ margin: 0 }}>
-                  <strong>Save This Document Into Which ERP Module? (Your Choice First)</strong>
-                  <select
-                    style={{ marginTop: 6 }}
-                    value={draft.userDocumentType}
-                    onChange={(e) => {
-                      const nextType = e.target.value;
-                      setDraft((p) => ({
-                        ...p,
-                        userDocumentType: nextType,
-                        partyKind: ['purchase_bill', 'material_inward'].includes(nextType) ? 'supplier' : 'customer',
-                      }));
-                    }}
-                  >
-                    {DOC_TYPES.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
-                  </select>
-                </label>
+            {/* Right: Editable Accounting Fields */}
+            <form onSubmit={handleConfirmPost} style={{ display: 'grid', gap: 16 }}>
+              {/* Target Module Switcher */}
+              <div className="doc-notice-bar">
+                <div>
+                  <strong style={{ fontSize: 13 }}>Destination Module</strong>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Confirm where this entry should be recorded (your choice overrides printed headers).
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {DOC_TYPES.map((dt) => {
+                    const selected = form.userDocumentType === dt.id;
+                    return (
+                      <button
+                        key={dt.id}
+                        type="button"
+                        disabled={activeDoc.status === 'posted'}
+                        className={selected ? 'primary' : 'small'}
+                        style={{ minHeight: 34, padding: '6px 12px' }}
+                        onClick={() => handleDocTypeSwitch(dt.id)}
+                      >
+                        {dt.short}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Missing Supplier / Customer Confirmation Prompt */}
-              <div className={`doc-alert-card ${draft.party?.matched ? 'doc-alert-ok' : 'doc-alert-warn'}`}>
-                <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
-                  <strong>
-                    <Building2 size={15} />{' '}
-                    {draft.party?.matched
-                      ? `Matched Existing ${isInbound ? 'Supplier' : 'Customer'}: ${draft.party.name} ✓`
-                      : `${isInbound ? 'Supplier' : 'Customer'} "${draft.party?.name || 'Unknown'}" Not Found — Create New ${isInbound ? 'Supplier' : 'Customer'}?`}
-                  </strong>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className={`small ${draft.party?.createParty ? 'active-chip' : ''}`}
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          party: { ...p.party, createParty: true, supplierId: '', customerId: '', ledgerId: '' },
-                        }))
-                      }
-                    >
-                      Yes, Create Automatically
-                    </button>
-                    <button
-                      type="button"
-                      className={`small ${!draft.party?.createParty ? 'active-chip' : ''}`}
-                      onClick={() => setDraft((p) => ({ ...p, party: { ...p.party, createParty: false } }))}
-                    >
-                      Use / Link Existing
-                    </button>
+              {/* Party Resolution Box */}
+              <div className={`doc-notice-bar ${partyMatched ? 'is-ok' : 'is-warn'}`}>
+                <div style={{ flex: '1 1 280px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                    <Building2 size={15} />
+                    <strong>
+                      {isSupplierMode ? 'Supplier / Vendor' : 'Customer / Buyer'}: {form.party.name || 'Not Detected'}
+                    </strong>
+                    {form.party.gstin && <span className="pill">GSTIN: {form.party.gstin}</span>}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {partyMatched
+                      ? `Matched with existing ${isSupplierMode ? 'Supplier' : 'Customer'} record.`
+                      : form.party.createParty
+                      ? `Not found in your ${isSupplierMode ? 'Suppliers' : 'Customers'}. Will create automatically when you post.`
+                      : `Select an existing ${isSupplierMode ? 'Supplier' : 'Customer'} from your master below.`}
                   </div>
                 </div>
 
-                {!draft.party?.createParty ? (
-                  <label>
-                    Select Existing {isInbound ? 'Supplier' : 'Customer'}
-                    <SearchSelect
-                      request={request}
-                      value={isInbound ? draft.party?.supplierId || '' : draft.party?.customerId || ''}
+                {activeDoc.status !== 'posted' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {!partyMatched && (
+                      <>
+                        <button
+                          type="button"
+                          className={form.party.createParty ? 'primary' : 'small'}
+                          style={{ minHeight: 34, padding: '6px 12px' }}
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              party: { ...p.party, createParty: true, supplierId: '', customerId: '' },
+                            }))
+                          }
+                        >
+                          Yes, Create Party
+                        </button>
+                        <button
+                          type="button"
+                          className={!form.party.createParty ? 'primary' : 'small'}
+                          style={{ minHeight: 34, padding: '6px 12px' }}
+                          onClick={() =>
+                            setForm((p) => ({ ...p, party: { ...p.party, createParty: false } }))
+                          }
+                        >
+                          Link Existing
+                        </button>
+                      </>
+                    )}
+                    <select
+                      style={{ minWidth: 210, maxWidth: 260 }}
+                      value={isSupplierMode ? form.party.supplierId : form.party.customerId}
                       onChange={(e) => {
-                        const hit = partyPool.find((x) => String(x._id) === String(e.target.value));
-                        setDraft((p) => ({
+                        const val = e.target.value;
+                        const picked = partyOptions.find((x) => x._id === val);
+                        setForm((p) => ({
                           ...p,
                           party: {
                             ...p.party,
-                            name: hit?.name || p.party.name,
-                            gstin: hit?.gstin || p.party.gstin,
-                            state: hit?.state || p.party.state,
-                            matched: Boolean(hit),
-                            supplierId: isInbound ? e.target.value : '',
-                            customerId: !isInbound ? e.target.value : '',
-                            createParty: false,
+                            [isSupplierMode ? 'supplierId' : 'customerId']: val,
+                            createParty: !val,
+                            name: picked ? picked.name : p.party.name,
+                            gstin: picked?.gstin || p.party.gstin,
+                            state: picked?.state || p.party.state,
                           },
                         }));
                       }}
                     >
-                      <option value="">Choose {isInbound ? 'supplier' : 'customer'}</option>
-                      {partyPool.map((p) => (
-                        <option key={p._id} value={p._id}>{p.name} {p.gstin ? `(${p.gstin})` : ''}</option>
+                      <option value="">-- Create New: {form.party.name || 'Party'} --</option>
+                      {partyOptions.map((x) => (
+                        <option key={x._id} value={x._id}>
+                          {x.name} {x.gstin ? `(${x.gstin})` : ''}
+                        </option>
                       ))}
-                    </SearchSelect>
-                  </label>
-                ) : (
-                  <div className="form-grid" style={{ marginTop: 8 }}>
-                    <label>{isInbound ? 'New Supplier Name *' : 'New Customer Name *'}<input required value={draft.party?.name || ''} onChange={(e) => setDraft((p) => ({ ...p, party: { ...p.party, name: e.target.value } }))} /></label>
-                    <label>GSTIN<input value={draft.party?.gstin || ''} onChange={(e) => setDraft((p) => ({ ...p, party: { ...p.party, gstin: e.target.value.toUpperCase() } }))} /></label>
-                    <label>State<input value={draft.party?.state || ''} onChange={(e) => setDraft((p) => ({ ...p, party: { ...p.party, state: e.target.value } }))} /></label>
-                    <label>Phone<input value={draft.party?.phone || ''} onChange={(e) => setDraft((p) => ({ ...p, party: { ...p.party, phone: e.target.value } }))} /></label>
+                    </select>
                   </div>
                 )}
               </div>
 
-              {/* Document Header Metadata */}
-              <div className="form-grid">
-                <label>Document / Invoice No *<input required value={draft.documentNumber || ''} onChange={(e) => setDraft((p) => ({ ...p, documentNumber: e.target.value }))} /></label>
-                <label>Date *<input type="date" required value={draft.date || ''} onChange={(e) => setDraft((p) => ({ ...p, date: e.target.value }))} /></label>
-                <label>Supply Tax Type
-                  <select value={draft.gstType || 'intra'} onChange={(e) => setDraft((p) => ({ ...p, gstType: e.target.value }))}>
-                    <option value="intra">Intra-State (CGST + SGST)</option>
+              {/* Header Fields */}
+              <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', marginBottom: 0 }}>
+                <label>
+                  Party Name *
+                  <input
+                    required
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.party.name}
+                    onChange={(e) => setForm((p) => ({ ...p, party: { ...p.party, name: e.target.value } }))}
+                  />
+                </label>
+                <label>
+                  Party GSTIN / TAX ID
+                  <input
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.party.gstin}
+                    placeholder="Optional"
+                    onChange={(e) => setForm((p) => ({ ...p, party: { ...p.party, gstin: e.target.value.toUpperCase() } }))}
+                  />
+                </label>
+                <label>
+                  Invoice / Bill No *
+                  <input
+                    required
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.documentNumber}
+                    onChange={(e) => setForm((p) => ({ ...p, documentNumber: e.target.value }))}
+                  />
+                </label>
+                <label>
+                  Bill Date *
+                  <input
+                    type="date"
+                    required
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.date}
+                    onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
+                  />
+                </label>
+                <label>
+                  Order / PO / Challan Ref
+                  <input
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.referenceNumber}
+                    onChange={(e) => setForm((p) => ({ ...p, referenceNumber: e.target.value }))}
+                  />
+                </label>
+                <label>
+                  Tax Mode
+                  <select
+                    disabled={activeDoc.status === 'posted'}
+                    value={form.gstType}
+                    onChange={(e) => setForm((p) => ({ ...p, gstType: e.target.value }))}
+                  >
+                    <option value="intra">Intra-State (CGST + SGST / VAT)</option>
                     <option value="inter">Inter-State (IGST)</option>
-                    <option value="exempt">Exempt / Zero Tax</option>
+                    <option value="exempt">Exempt / No Tax</option>
                   </select>
                 </label>
-                <label>Place of Supply<input value={draft.placeOfSupply || ''} onChange={(e) => setDraft((p) => ({ ...p, placeOfSupply: e.target.value }))} /></label>
-                <label>Ref / PO / Challan No<input value={draft.referenceNumber || ''} onChange={(e) => setDraft((p) => ({ ...p, referenceNumber: e.target.value }))} /></label>
-                {draft.userDocumentType === 'purchase_bill' && (
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <input type="checkbox" style={{ width: 16, minHeight: 16 }} checked={receiveStock} onChange={(e) => setReceiveStock(e.target.checked)} />
-                      Also Receive Into Warehouse Stock
-                    </span>
-                    {receiveStock && (
-                      <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
-                        <option value="">Select warehouse</option>
-                        {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name}</option>)}
-                      </select>
-                    )}
+              </div>
+
+              {form.userDocumentType === 'purchase_bill' && activeDoc.status !== 'posted' && (
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', padding: '8px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      style={{ width: 16, minHeight: 16 }}
+                      checked={form.receiveStock}
+                      onChange={(e) => setForm((p) => ({ ...p, receiveStock: e.target.checked }))}
+                    />
+                    Also add billed quantities into warehouse stock
                   </label>
-                )}
-              </div>
+                  {form.receiveStock && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                      Warehouse
+                      <select
+                        style={{ minWidth: 180 }}
+                        value={form.warehouseId}
+                        onChange={(e) => setForm((p) => ({ ...p, warehouseId: e.target.value }))}
+                      >
+                        <option value="">Default Warehouse</option>
+                        {state.warehouses.map((w) => (
+                          <option key={w._id} value={w._id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
 
-              {/* Line Items & Missing Product Prompt */}
-              <div>
-                <h4 style={{ marginBottom: 8 }}><Package size={15} /> Verified Line Items &amp; Product Matching</h4>
-                <div className="tablewrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Extracted Item &amp; ERP Product Match</th>
-                        <th>HSN</th>
-                        <th>Qty</th>
-                        <th>Unit</th>
-                        <th>Rate</th>
-                        <th>GST %</th>
-                        <th>Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(draft.items || []).map((it, idx) => (
-                        <tr key={idx} className={!it.productId && it.createProduct ? 'doc-row-new' : ''}>
-                          <td style={{ minWidth: 250 }}>
-                            <div style={{ display: 'grid', gap: 5 }}>
+              {/* Line Items as Spacious Responsive Cards */}
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div className="section-heading" style={{ marginBottom: 0 }}>
+                  <strong style={{ fontSize: 14 }}>
+                    <Package size={15} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+                    Line Items ({form.items.length})
+                  </strong>
+                  {activeDoc.status !== 'posted' && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          items: [
+                            ...p.items,
+                            {
+                              rawDescription: '',
+                              description: '',
+                              productId: '',
+                              createProduct: true,
+                              suggestedSku: '',
+                              newProductCategory: 'raw_material',
+                              hsnCode: '',
+                              quantity: 1,
+                              unit: 'pcs',
+                              rate: 0,
+                              discountPercent: 0,
+                              gstRate: 18,
+                              matchConfidence: 'new',
+                            },
+                          ],
+                        }))
+                      }
+                    >
+                      <Plus size={14} /> Add Line Item
+                    </button>
+                  )}
+                </div>
+
+                {form.items.map((it, idx) => {
+                  const sub = Number(it.quantity || 0) * Number(it.rate || 0) * (1 - Number(it.discountPercent || 0) / 100);
+                  const taxAmt = form.gstType === 'exempt' ? 0 : (sub * Number(it.gstRate || 0)) / 100;
+                  const lineTotal = sub + taxAmt;
+                  const unitOptions = BASE_UNITS.includes(it.unit) ? BASE_UNITS : [it.unit, ...BASE_UNITS].filter(Boolean);
+                  const taxRateNum = Number(it.gstRate || 0);
+                  const taxOptions = BASE_TAX_RATES.includes(taxRateNum)
+                    ? BASE_TAX_RATES
+                    : [...BASE_TAX_RATES, taxRateNum].sort((a, b) => a - b);
+
+                  return (
+                    <div key={idx} className={`doc-line-card ${!it.productId ? 'is-new' : ''}`}>
+                      {/* Item Title + Product Link Row */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="count">#{idx + 1}</span>
+                          {it.productId ? (
+                            <span className="pill pill-ok">Matched Existing Product</span>
+                          ) : (
+                            <span className="pill pill-warn">
+                              {it.createProduct ? 'New Product — Will Create on Post' : 'Unlinked Custom Line'}
+                            </span>
+                          )}
+                        </div>
+                        {activeDoc.status !== 'posted' && form.items.length > 1 && (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              setForm((p) => ({ ...p, items: p.items.filter((_, j) => j !== idx) }))
+                            }
+                          >
+                            <Trash2 size={13} /> Remove
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', marginBottom: 0 }}>
+                        <label>
+                          Item Name / Description *
+                          <input
+                            required
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.description}
+                            onChange={(e) => updateItem(idx, { description: e.target.value })}
+                          />
+                        </label>
+
+                        <label>
+                          Product Master Match
+                          <select
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.productId}
+                            onChange={(e) => {
+                              const pid = e.target.value;
+                              const prod = state.products.find((p) => p._id === pid);
+                              updateItem(idx, {
+                                productId: pid,
+                                createProduct: !pid,
+                                unit: prod?.unit || it.unit,
+                              });
+                            }}
+                          >
+                            <option value="">Not in master &mdash; Handle below</option>
+                            {state.products.map((p) => (
+                              <option key={p._id} value={p._id}>
+                                {p.sku} &middot; {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {!it.productId && activeDoc.status !== 'posted' && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', padding: '8px 10px', background: '#fffbeb', borderRadius: 8, border: '1px solid #fde68a' }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: '#92400e' }}>
+                            "{it.description || 'This item'}" is missing from Product Master:
+                          </span>
+                          <button
+                            type="button"
+                            className={it.createProduct ? 'primary' : 'small'}
+                            style={{ minHeight: 32, padding: '4px 10px' }}
+                            onClick={() => updateItem(idx, { createProduct: true })}
+                          >
+                            Yes, Create Product
+                          </button>
+                          <button
+                            type="button"
+                            className={!it.createProduct ? 'primary' : 'small'}
+                            style={{ minHeight: 32, padding: '4px 10px' }}
+                            onClick={() => updateItem(idx, { createProduct: false })}
+                          >
+                            Skip (One-Time Line)
+                          </button>
+                          {it.createProduct && (
+                            <>
+                              <select
+                                style={{ width: 'auto', minWidth: 185 }}
+                                value={it.newProductCategory}
+                                onChange={(e) => updateItem(idx, { newProductCategory: e.target.value })}
+                              >
+                                {PRODUCT_CATEGORIES.map(([k, lbl]) => (
+                                  <option key={k} value={k}>
+                                    {lbl}
+                                  </option>
+                                ))}
+                              </select>
                               <input
-                                required
-                                value={it.description}
-                                onChange={(e) => updateItem(idx, 'description', e.target.value)}
+                                style={{ width: 'auto', minWidth: 150 }}
+                                placeholder="Auto SKU (Optional)"
+                                value={it.suggestedSku}
+                                onChange={(e) => updateItem(idx, { suggestedSku: e.target.value })}
                               />
-                              {it.serialOrNotes && <small className="muted">Notes/Serials: {it.serialOrNotes}</small>}
-                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                                {it.productId ? (
-                                  <span className={`pill ${it.learnedAlias ? 'pill-learned' : 'pill-ok'}`}>
-                                    {it.learnedAlias ? 'Learned Alias ✓' : 'Matched Product ✓'}
-                                  </span>
-                                ) : (
-                                  <span className="pill pill-warn">New Product — Create?</span>
-                                )}
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                                  <input
-                                    type="checkbox"
-                                    style={{ width: 15, minHeight: 15 }}
-                                    checked={Boolean(it.createProduct && !it.productId)}
-                                    onChange={(e) => {
-                                      updateItem(idx, 'createProduct', e.target.checked);
-                                      if (e.target.checked) updateItem(idx, 'productId', '');
-                                    }}
-                                  />
-                                  Yes, Create SKU
-                                </label>
-                              </div>
-                              {!it.createProduct || it.productId ? (
-                                <SearchSelect
-                                  request={request}
-                                  value={it.productId || ''}
-                                  onChange={(e) => {
-                                    const p = products.find((x) => String(x._id) === String(e.target.value));
-                                    updateItem(idx, 'productId', e.target.value);
-                                    updateItem(idx, 'createProduct', !e.target.value);
-                                    if (p) {
-                                      updateItem(idx, 'description', p.name);
-                                      updateItem(idx, 'unit', p.unit || it.unit);
-                                    }
-                                  }}
-                                >
-                                  <option value="">Map to existing product…</option>
-                                  {products.map((p) => <option key={p._id} value={p._id}>{p.sku} · {p.name}</option>)}
-                                </SearchSelect>
-                              ) : (
-                                <div style={{ display: 'flex', gap: 4 }}>
-                                  <input
-                                    style={{ width: 110 }}
-                                    placeholder="New SKU"
-                                    value={it.suggestedSku || ''}
-                                    onChange={(e) => updateItem(idx, 'suggestedSku', e.target.value.toUpperCase())}
-                                  />
-                                  <select
-                                    style={{ width: 135 }}
-                                    value={it.newProductCategory || 'raw_material'}
-                                    onChange={(e) => updateItem(idx, 'newProductCategory', e.target.value)}
-                                  >
-                                    <option value="raw_material">Raw material</option>
-                                    <option value="manufactured">Manufactured</option>
-                                    <option value="customer_owned">Customer supplied</option>
-                                    <option value="consumable">Consumable</option>
-                                    <option value="machine_spare">Machine spare</option>
-                                    <option value="miscellaneous">Miscellaneous</option>
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                          <td style={{ width: 80 }}><input value={it.hsnCode || ''} onChange={(e) => updateItem(idx, 'hsnCode', e.target.value)} /></td>
-                          <td style={{ width: 75 }}><input type="number" step="any" min="0.01" value={it.quantity} onChange={(e) => updateItem(idx, 'quantity', e.target.value)} /></td>
-                          <td style={{ width: 75 }}>
-                            <select value={it.unit || 'pcs'} onChange={(e) => updateItem(idx, 'unit', e.target.value)}>
-                              {['pcs', 'kg', 'box', 'meter'].map((u) => <option key={u}>{u}</option>)}
-                            </select>
-                          </td>
-                          <td style={{ width: 95 }}><input type="number" step="0.01" min="0" value={it.rate} onChange={(e) => updateItem(idx, 'rate', e.target.value)} /></td>
-                          <td style={{ width: 75 }}>
-                            <select value={it.gstRate} onChange={(e) => updateItem(idx, 'gstRate', Number(e.target.value))}>
-                              {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
-                            </select>
-                          </td>
-                          <td className="num">
-                            <strong>
-                              {money(
-                                Number(it.quantity || 0) *
-                                  Number(it.rate || 0) *
-                                  (1 - Number(it.discountPercent || 0) / 100) *
-                                  (1 + (draft.gstType === 'exempt' ? 0 : Number(it.gstRate || 0)) / 100),
-                              )}
-                            </strong>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Spacious 6-field numeric grid: HSN, Qty, Unit, Rate, Disc %, GST % */}
+                      <div className="doc-fields-grid">
+                        <label>
+                          HSN / SAC
+                          <input
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.hsnCode}
+                            placeholder="e.g. 8483"
+                            onChange={(e) => updateItem(idx, { hsnCode: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Quantity *
+                          <input
+                            type="number"
+                            min="0.001"
+                            step="any"
+                            required
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.quantity}
+                            onChange={(e) => updateItem(idx, { quantity: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Unit
+                          <select
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.unit}
+                            onChange={(e) => updateItem(idx, { unit: e.target.value })}
+                          >
+                            {unitOptions.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Rate (₹) *
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            required
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.rate}
+                            onChange={(e) => updateItem(idx, { rate: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Disc %
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            disabled={activeDoc.status === 'posted'}
+                            value={it.discountPercent}
+                            onChange={(e) => updateItem(idx, { discountPercent: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          GST / VAT %
+                          <select
+                            disabled={activeDoc.status === 'posted'}
+                            value={taxRateNum}
+                            onChange={(e) => updateItem(idx, { gstRate: Number(e.target.value) })}
+                          >
+                            {taxOptions.map((r) => (
+                              <option key={r} value={r}>
+                                {r}%
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, paddingTop: 6, borderTop: '1px solid #f1f5f9', fontSize: 13 }}>
+                        <span className="muted">
+                          Taxable: <b>{money(sub)}</b> &nbsp;|&nbsp; Tax ({taxRateNum}%): <b>{money(taxAmt)}</b>
+                        </span>
+                        <strong>Line Total: {money(lineTotal)}</strong>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="dash-highlight-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              {/* Verification Totals & Confirm Action */}
+              <div className="doc-notice-bar" style={{ background: '#f8fafc', borderColor: '#cbd5e1' }}>
                 <div>
-                  <span>Verified Total (Taxable {money(liveTotals.taxable)} + Tax {money(liveTotals.tax)})</span>
-                  <strong className="num">{money(liveTotals.grand)}</strong>
+                  <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 14 }}>
+                    <span>
+                      Subtotal: <b>{money(totals.taxable)}</b>
+                    </span>
+                    <span>
+                      Tax Total: <b>{money(totals.tax)}</b>
+                    </span>
+                    <span>
+                      Computed Total: <strong>{money(totals.grand)}</strong>
+                    </span>
+                    {rawGrandTotal > 0 && Math.abs(rawGrandTotal - totals.grand) > 2 && (
+                      <span style={{ color: '#b45309', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <AlertTriangle size={14} /> Document Total printed: {money(rawGrandTotal)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <button type="submit" className="primary" disabled={busy}>
-                  <CheckCircle2 size={16} /> {busy ? 'Saving & Teaching AI…' : 'Yes, Verify & Create in ERP'}
-                </button>
+
+                {activeDoc.status !== 'posted' && (
+                  <button type="submit" className="primary" disabled={posting}>
+                    <CheckCircle2 size={16} /> {posting ? 'Posting…' : `Verify & Post ${currentDocTypeObj.label}`}
+                  </button>
+                )}
               </div>
             </form>
           </div>
         </section>
       )}
 
-      {/* STEP 3: ARCHIVE & SELF-LEARNING VENDOR MEMORY */}
-      <div className="columns">
-        <section className="panel">
-          <h3>Recent PDF Imports &amp; Cloudinary Archive ({imports.length})</h3>
-          <div className="tablewrap">
-            <table>
-              <thead><tr><th>File &amp; Header</th><th>Saved As</th><th>Linked Record</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                {imports.map((imp) => (
-                  <tr key={imp._id}>
-                    <td>
-                      <strong>{imp.originalFilename}</strong>
-                      <small style={{ display: 'block' }}>Header: {imp.detectedHeader || '—'} · {fmtDate(imp.createdAt)}</small>
-                    </td>
-                    <td>{imp.userDocumentType?.replaceAll('_', ' ')}</td>
-                    <td>{imp.linkedRecordLabel || '—'}</td>
-                    <td><span className={`pill ${imp.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>{imp.status.replaceAll('_', ' ')}</span></td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {imp.cloudinaryUrl && (
-                          <a href={imp.cloudinaryUrl} target="_blank" rel="noreferrer" className="small" style={{ textDecoration: 'none' }}>
-                            PDF <ExternalLink size={12} />
-                          </a>
-                        )}
-                        {imp.status === 'pending_review' && imp.verifiedData && (
-                          <button type="button" className="small" onClick={() => { setActiveDoc(imp); setDraft(imp.verifiedData); }}>
-                            Resume Verify
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {!imports.length && <tr><td colSpan="5" className="muted">No PDFs uploaded yet. Upload your first invoice above!</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="panel">
-          <h3><Sparkles size={16} /> Self-Learning Vendor Memory ({learnings.length})</h3>
-          <p className="muted" style={{ marginBottom: 10 }}>
-            Automatically learns your preferred module (e.g. Purchase Bill vs Sales Invoice) and item SKU mappings after every verified upload.
-          </p>
-          <div className="tablewrap">
-            <table>
-              <thead><tr><th>Vendor / GSTIN</th><th>Preferred Save Type</th><th>Learned SKUs</th><th>Runs</th><th></th></tr></thead>
-              <tbody>
-                {learnings.map((l) => (
-                  <tr key={l._id}>
-                    <td><strong>{l.vendorName}</strong><small style={{ display: 'block' }}>{l.vendorGstin || l.softwareHint || '—'}</small></td>
-                    <td><span className="pill pill-learned">{l.preferredDocType?.replaceAll('_', ' ')}</span></td>
-                    <td>{(l.itemAliases || []).length} items</td>
-                    <td className="num">{l.correctionCount || 1}</td>
-                    <td>
+      {/* Recent Document Captures */}
+      <section className="panel">
+        <h3 style={{ marginBottom: 10 }}>Recent Document Uploads ({state.items.length})</h3>
+        <div className="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>File</th>
+                <th>Party Detected</th>
+                <th>Saved As</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.items.map((d) => (
+                <tr key={d._id}>
+                  <td>{new Date(d.createdAt).toLocaleDateString()}</td>
+                  <td>
+                    <strong>{d.originalFileName}</strong>
+                  </td>
+                  <td>{d.extractedRaw?.partyName || '—'}</td>
+                  <td>{DOC_TYPES.find((t) => t.id === d.userDocumentType)?.short || d.userDocumentType}</td>
+                  <td className="num">{money(d.extractedRaw?.grandTotal || 0)}</td>
+                  <td>
+                    <span className={`pill ${d.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>
+                      {d.linkedRecordLabel || (d.status === 'posted' ? 'Posted' : 'Needs Review')}
+                    </span>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         type="button"
                         className="small"
-                        title="Forget learned rule"
-                        onClick={async () => {
-                          await request(`/documents/learning/${l._id}`, 'DELETE');
-                          await loadAll();
+                        onClick={() => {
+                          setActiveDoc(d);
+                          setForm(buildReviewState(d));
                         }}
                       >
+                        {d.status === 'posted' ? 'View' : 'Review & Post'}
+                      </button>
+                      <button type="button" className="small" onClick={() => handleDeleteDoc(d._id)} title="Delete capture">
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!state.items.length && (
+                <tr>
+                  <td colSpan="7" className="muted">
+                    No bills or documents uploaded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Saved Vendor / Product Memory Rules */}
+      {state.learnings?.length > 0 && (
+        <section className="panel">
+          <div style={{ marginBottom: 10 }}>
+            <h3>Saved Vendor &amp; Product Mappings ({state.learnings.length})</h3>
+            <p className="muted">
+              Remembered vendor defaults, document types, and item name links saved from your verified posts.
+            </p>
+          </div>
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Vendor Key</th>
+                  <th>Default Type</th>
+                  <th>Linked Master</th>
+                  <th>Item Aliases</th>
+                  <th>Posts</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.learnings.map((l) => (
+                  <tr key={l._id}>
+                    <td className="mono">{l.vendorName || l.vendorKey}</td>
+                    <td>{DOC_TYPES.find((t) => t.id === l.preferredDocumentType)?.short || l.preferredDocumentType}</td>
+                    <td>{l.preferredSupplierId ? 'Linked Supplier' : l.preferredCustomerId ? 'Linked Customer' : '—'}</td>
+                    <td>{Object.keys(l.itemAliases || {}).length} items</td>
+                    <td>{l.correctionCount || 1}</td>
+                    <td>
+                      <button type="button" className="small" onClick={() => handleDeleteLearning(l._id)} title="Remove mapping">
                         <Trash2 size={13} />
                       </button>
                     </td>
                   </tr>
                 ))}
-                {!learnings.length && <tr><td colSpan="5" className="muted">AI memory grows automatically after your first confirmed PDF import.</td></tr>}
               </tbody>
             </table>
           </div>
         </section>
-      </div>
+      )}
     </div>
   );
 }

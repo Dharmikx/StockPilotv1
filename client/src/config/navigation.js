@@ -103,11 +103,11 @@ export const MODULES = [
   {
     id: 'DocumentImport',
     page: 'AI PDF Import',
-    label: 'AI PDF / Invoice Import',
+    label: 'Bill & Document Capture',
     group: 'Finance & Tally',
     icon: ScanLine,
-    desc: 'Upload PDF/Image -> Gemini AI extract -> Verify & auto-create supplier/product/voucher',
-    keywords: 'ai pdf ocr import scan tally invoice purchase bill challan sales order cloudinary gemini',
+    desc: 'Upload PDF or invoice image -> Review details -> Create Supplier, Product & Bill',
+    keywords: 'ai pdf ocr import scan tally invoice purchase bill challan sales order cloudinary gemini capture',
   },
   {
     id: 'Finance:masters',
