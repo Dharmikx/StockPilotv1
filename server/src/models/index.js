@@ -198,8 +198,10 @@ export const DocumentImport = model(
       originalFilename: str,
       mimeType: str,
       fileSize: { type: Number, default: 0 },
+      fileHash: { type: String, trim: true, default: '' },
       cloudinaryUrl: { type: String, default: '' },
       cloudinaryPublicId: { type: String, default: '' },
+      cloudinaryResourceType: { type: String, default: 'image' },
       detectedHeader: { type: String, trim: true, default: '' },
       userDocumentType: {
         type: String,
@@ -207,11 +209,34 @@ export const DocumentImport = model(
         default: 'purchase_bill',
       },
       softwareDetected: { type: String, trim: true, default: '' },
+      // Legacy top-level status preserved for backward compatibility alongside separated lifecycle states
       status: {
         type: String,
-        enum: ['pending_review', 'posted', 'discarded'],
+        enum: ['pending_review', 'posted', 'discarded', 'failed'],
         default: 'pending_review',
       },
+      processingStatus: {
+        type: String,
+        enum: ['uploaded', 'queued', 'preprocessing', 'extracting', 'validating', 'matching', 'pending_review', 'failed', 'cancelled'],
+        default: 'pending_review',
+      },
+      reviewStatus: {
+        type: String,
+        enum: ['pending', 'approved', 'rejected'],
+        default: 'pending',
+      },
+      postingStatus: {
+        type: String,
+        enum: ['not_started', 'posting', 'posted', 'posting_failed'],
+        default: 'not_started',
+      },
+      preprocessSummary: { type: Schema.Types.Mixed, default: null },
+      validationSummary: { type: Schema.Types.Mixed, default: null },
+      timingsMs: { type: Schema.Types.Mixed, default: null },
+      correlationId: { type: String, default: '' },
+      modelUsed: { type: String, default: '' },
+      lastError: { type: String, default: '' },
+      postingIdempotencyKey: { type: String, default: '' },
       rawExtraction: { type: Schema.Types.Mixed, default: null },
       verifiedData: { type: Schema.Types.Mixed, default: null },
       linkedRecordType: { type: String, default: '' },
@@ -223,6 +248,45 @@ export const DocumentImport = model(
   ),
 );
 DocumentImport.schema.index({ organizationId: 1, createdAt: -1 });
+DocumentImport.schema.index({ organizationId: 1, status: 1, createdAt: -1 });
+DocumentImport.schema.index({ organizationId: 1, fileHash: 1 });
+
+export const DocumentProcessingJob = model(
+  'DocumentProcessingJob',
+  new Schema(
+    {
+      ...org,
+      documentId: { type: Schema.Types.ObjectId, ref: 'DocumentImport', required: true },
+      jobType: { type: String, enum: ['extract', 'retry_extract', 'post'], default: 'extract' },
+      status: { type: String, enum: ['queued', 'running', 'completed', 'failed'], default: 'queued' },
+      attemptCount: { type: Number, default: 1 },
+      correlationId: { type: String, default: '' },
+      startedAt: { type: Date, default: Date.now },
+      completedAt: { type: Date, default: null },
+      durationMs: { type: Number, default: 0 },
+      lastError: { type: String, default: '' },
+      timingsMs: { type: Schema.Types.Mixed, default: null },
+    },
+    opts,
+  ),
+);
+DocumentProcessingJob.schema.index({ organizationId: 1, documentId: 1, createdAt: -1 });
+
+export const DocumentAuditLog = model(
+  'DocumentAuditLog',
+  new Schema(
+    {
+      ...org,
+      documentId: { type: Schema.Types.ObjectId, ref: 'DocumentImport', required: true },
+      actorId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      action: { type: String, trim: true, required: true },
+      correlationId: { type: String, default: '' },
+      details: { type: Schema.Types.Mixed, default: null },
+    },
+    opts,
+  ),
+);
+DocumentAuditLog.schema.index({ organizationId: 1, documentId: 1, createdAt: -1 });
 
 export * from './finance.js';
 export * from './hr.js';

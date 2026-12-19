@@ -10,6 +10,7 @@ import {
   Building2,
   Package,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import { API_BASE } from '../lib/api.js';
 
@@ -43,15 +44,17 @@ const toDateInput = (val) => {
 };
 
 function buildReviewState(doc, extractedOverride) {
-  const m = extractedOverride || doc?.matchedDraft || {};
-  const r = doc?.extractedRaw || {};
+  // Match exact backend DocumentImport schema fields: verifiedData + rawExtraction (fallback to legacy aliases if ever present)
+  const m = extractedOverride || doc?.verifiedData || doc?.matchedDraft || {};
+  const r = doc?.rawExtraction || doc?.extractedRaw || {};
   const userDocType = m.userDocumentType || doc?.userDocumentType || 'purchase_bill';
   const partySrc = m.party || {};
 
-  const isSupplierFlow = userDocType === 'purchase_bill';
-  const hasMatch = isSupplierFlow ? Boolean(partySrc.supplierId) : Boolean(partySrc.customerId);
+  const isInbound = ['purchase_bill', 'material_inward'].includes(userDocType);
+  const hasMatch = isInbound ? Boolean(partySrc.supplierId) : Boolean(partySrc.customerId);
 
-  const items = (m.items?.length ? m.items : r.items || []).map((it) => {
+  const sourceItems = m.items?.length ? m.items : r.items || [];
+  const items = sourceItems.map((it) => {
     const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
     const rate = Number(it.rate) >= 0 ? Number(it.rate) : 0;
     const gstRate = Number.isFinite(Number(it.gstRate)) && Number(it.gstRate) >= 0 ? Number(it.gstRate) : 0;
@@ -61,13 +64,15 @@ function buildReviewState(doc, extractedOverride) {
       productId: it.productId || '',
       createProduct: typeof it.createProduct === 'boolean' ? it.createProduct : !it.productId,
       suggestedSku: it.suggestedSku || '',
-      newProductCategory: it.newProductCategory || 'raw_material',
+      newProductCategory: it.newProductCategory || (isInbound ? 'raw_material' : 'manufactured'),
       hsnCode: it.hsnCode || '',
       quantity: qty,
       unit: (it.unit || 'pcs').toLowerCase(),
       rate,
       discountPercent: Number(it.discountPercent || 0),
       gstRate,
+      sourceQuote: it.sourceQuote || '',
+      serialOrNotes: it.serialOrNotes || '',
       matchConfidence: it.matchConfidence || (it.productId ? 'exact' : 'new'),
     };
   });
@@ -82,14 +87,14 @@ function buildReviewState(doc, extractedOverride) {
     placeOfSupply: m.placeOfSupply || r.placeOfSupply || '',
     notes: m.notes || r.notes || '',
     receiveStock: userDocType === 'purchase_bill',
-    warehouseId: '',
+    warehouseId: m.warehouseId || '',
     party: {
-      name: partySrc.name || r.partyName || '',
-      gstin: partySrc.gstin || r.partyGstin || '',
-      state: partySrc.state || r.partyState || '',
-      address: partySrc.address || r.partyAddress || '',
-      phone: partySrc.phone || r.partyPhone || '',
-      email: partySrc.email || r.partyEmail || '',
+      name: partySrc.name || r.seller?.name || r.buyer?.name || '',
+      gstin: partySrc.gstin || r.seller?.gstin || r.buyer?.gstin || '',
+      state: partySrc.state || r.seller?.state || r.buyer?.state || '',
+      address: partySrc.address || r.seller?.address || '',
+      phone: partySrc.phone || r.seller?.phone || '',
+      email: partySrc.email || r.seller?.email || '',
       createParty: typeof partySrc.createParty === 'boolean' ? partySrc.createParty : !hasMatch,
       supplierId: partySrc.supplierId || '',
       customerId: partySrc.customerId || '',
@@ -111,6 +116,8 @@ function buildReviewState(doc, extractedOverride) {
             rate: 0,
             discountPercent: 0,
             gstRate: 18,
+            sourceQuote: '',
+            serialOrNotes: '',
             matchConfidence: 'new',
           },
         ],
@@ -130,28 +137,40 @@ export default function DocumentImportPage({ request, onNavigate }) {
   });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const [posting, setPosting] = useState(false);
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [deletingId, setDeletingId] = useState('');
+  const [selectedFiles, setSelectedFiles] = useState([]);
   const [uploadAsType, setUploadAsType] = useState('purchase_bill');
   const [activeDoc, setActiveDoc] = useState(null);
   const [form, setForm] = useState(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [banner, setBanner] = useState(null);
 
-  const loadData = async (selectId = null) => {
+  const loadData = async (selectId = null, extractedOverride = null) => {
     setLoading(true);
     try {
       const res = await request('/documents');
       setState(res);
+
+      if (selectId === '__NONE__') return;
+
       const target = selectId
         ? res.items.find((x) => x._id === selectId)
         : activeDoc
         ? res.items.find((x) => x._id === activeDoc._id)
-        : res.items.find((x) => x.status === 'extracted');
+        : res.items.find((x) => x.status === 'pending_review');
+
       if (target && (!activeDoc || selectId || target._id === activeDoc._id)) {
         setActiveDoc(target);
-        if (target.status !== 'posted') {
-          setForm(buildReviewState(target));
+        if (extractedOverride || target.status !== 'posted') {
+          const nextForm = buildReviewState(target, extractedOverride);
+          if (res.warehouses?.length && !nextForm.warehouseId) {
+            nextForm.warehouseId = res.warehouses[0]._id;
+          }
+          setForm(nextForm);
         }
       }
     } catch (e) {
@@ -167,52 +186,100 @@ export default function DocumentImportPage({ request, onNavigate }) {
 
   const handleExtract = async (e) => {
     e.preventDefault();
-    if (!selectedFile) {
-      setError('Select a PDF or invoice image (JPG, PNG, WEBP) first.');
+    if (!selectedFiles.length) {
+      setError('Select at least one PDF or invoice image (JPG, PNG, WEBP) first.');
       return;
     }
     setError('');
+    setNotice('');
     setBanner(null);
     setUploading(true);
+
+    let lastDoc = null;
+    let lastExtracted = null;
+    let successCount = 0;
+
     try {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      fd.append('userDocumentType', uploadAsType);
-      const resp = await fetch(`${API_BASE}/documents/extract`, {
-        method: 'POST',
-        credentials: 'include',
-        body: fd,
-      });
-      const text = await resp.text();
-      let payload;
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        throw new Error(`Upload failed (${resp.status}): ${text.slice(0, 120)}`);
-      }
-      if (!resp.ok) {
-        throw new Error(payload.error || payload.message || `Extraction failed (${resp.status})`);
+      for (let i = 0; i < selectedFiles.length; i += 1) {
+        const file = selectedFiles[i];
+        setUploadProgress(`Processing ${i + 1} of ${selectedFiles.length}: ${file.name}…`);
+
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('userDocumentType', uploadAsType);
+
+        const resp = await fetch(`${API_BASE}/documents/extract`, {
+          method: 'POST',
+          credentials: 'include',
+          body: fd,
+        });
+        const text = await resp.text();
+        let payload;
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          throw new Error(`Upload failed (${resp.status}): ${text.slice(0, 120)}`);
+        }
+        if (!resp.ok) {
+          throw new Error(`${file.name}: ${payload.error || payload.message || `Extraction failed (${resp.status})`}`);
+        }
+
+        lastDoc = payload.document;
+        lastExtracted = payload.extracted;
+        successCount += 1;
       }
 
+      if (lastDoc) {
+        setActiveDoc(lastDoc);
+        const review = buildReviewState(lastDoc, lastExtracted);
+        if (state.warehouses?.length && !review.warehouseId) {
+          review.warehouseId = state.warehouses[0]._id;
+        }
+        setForm(review);
+        setSelectedFiles([]);
+        // Pass lastExtracted directly so loadData preserves the full fresh draft cleanly
+        await loadData(lastDoc._id, lastExtracted);
+        if (successCount > 1) {
+          setNotice(`${successCount} documents uploaded and extracted. Review each item below before posting.`);
+        }
+      }
+    } catch (err) {
+      setError(err.message);
+      if (lastDoc) {
+        await loadData(lastDoc._id, lastExtracted);
+      }
+    } finally {
+      setUploading(false);
+      setUploadProgress('');
+    }
+  };
+
+  const handleRetryExtract = async () => {
+    if (!activeDoc || activeDoc.status === 'posted') return;
+    setError('');
+    setNotice('');
+    setRetrying(true);
+    try {
+      const payload = await request(`/documents/${activeDoc._id}/retry`, 'POST');
       setActiveDoc(payload.document);
       const review = buildReviewState(payload.document, payload.extracted);
       if (state.warehouses?.length && !review.warehouseId) {
         review.warehouseId = state.warehouses[0]._id;
       }
       setForm(review);
-      setSelectedFile(null);
-      await loadData(payload.document._id);
+      await loadData(payload.document._id, payload.extracted);
+      setNotice('Re-extraction completed.');
     } catch (err) {
       setError(err.message);
     } finally {
-      setUploading(false);
+      setRetrying(false);
     }
   };
 
   const handleDocTypeSwitch = (nextType) => {
     if (!form) return;
-    const isSupp = nextType === 'purchase_bill';
-    const hasExisting = isSupp ? Boolean(form.party.supplierId) : Boolean(form.party.customerId);
+    const isInbound = ['purchase_bill', 'material_inward'].includes(nextType);
+    const hasExisting = isInbound ? Boolean(form.party.supplierId) : Boolean(form.party.customerId);
     setForm((prev) => ({
       ...prev,
       userDocumentType: nextType,
@@ -249,12 +316,14 @@ export default function DocumentImportPage({ request, onNavigate }) {
 
   const handleConfirmPost = async (e) => {
     e.preventDefault();
-    if (!activeDoc || !form) return;
+    if (!activeDoc || !form || posting) return;
     setError('');
+    setNotice('');
     setPosting(true);
     try {
       const payload = {
         ...form,
+        idempotencyKey: `${activeDoc._id}:${form.documentNumber}`,
         items: form.items.map((it) => ({
           ...it,
           quantity: Number(it.quantity || 1),
@@ -281,32 +350,73 @@ export default function DocumentImportPage({ request, onNavigate }) {
   };
 
   const handleDeleteDoc = async (id) => {
+    if (!id || deletingId) return;
+    setError('');
+    setNotice('');
+    setDeletingId(id);
     try {
-      await request(`/documents/${id}`, 'DELETE');
+      const res = await request(`/documents/${id}`, 'DELETE');
+      const remaining = state.items.filter((x) => x._id !== id);
+      setState((prev) => ({ ...prev, items: remaining }));
       if (activeDoc?._id === id) {
-        setActiveDoc(null);
-        setForm(null);
+        const nextDoc = remaining.find((x) => x.status === 'pending_review') || null;
+        setActiveDoc(nextDoc);
+        setForm(nextDoc ? buildReviewState(nextDoc) : null);
       }
-      await loadData();
+      setNotice(
+        res.archivedPostedEntry
+          ? 'Removed from capture list (posted accounting voucher/order in ERP was kept untouched).'
+          : 'Document capture deleted cleanly.',
+      );
+      await loadData('__NONE__');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setDeletingId('');
     }
   };
 
   const handleDeleteLearning = async (id) => {
+    setError('');
     try {
       await request(`/documents/learning/${id}`, 'DELETE');
-      await loadData();
+      setState((prev) => ({ ...prev, learnings: prev.learnings.filter((l) => l._id !== id) }));
     } catch (err) {
       setError(err.message);
     }
   };
 
-  const isSupplierMode = form?.userDocumentType === 'purchase_bill';
-  const partyOptions = isSupplierMode ? state.suppliers : state.customers;
-  const partyMatched = isSupplierMode ? Boolean(form?.party.supplierId) : Boolean(form?.party.customerId);
+  const handleSelectRow = async (docRow) => {
+    setError('');
+    setNotice('');
+    setActiveDoc(docRow);
+    setForm(buildReviewState(docRow));
+    // Fetch full document details (including full rawExtraction.items if needed)
+    try {
+      const detail = await request(`/documents/${docRow._id}`);
+      if (detail?.document) {
+        setActiveDoc(detail.document);
+        const review = buildReviewState(detail.document);
+        if (state.warehouses?.length && !review.warehouseId) {
+          review.warehouseId = state.warehouses[0]._id;
+        }
+        setForm(review);
+      }
+    } catch {
+      // Keep local list snapshot if fetch fails
+    }
+  };
+
+  const isInboundMode = form ? ['purchase_bill', 'material_inward'].includes(form.userDocumentType) : true;
+  const partyOptions = isInboundMode ? state.suppliers : state.customers;
+  const partyMatched = isInboundMode ? Boolean(form?.party.supplierId) : Boolean(form?.party.customerId);
   const currentDocTypeObj = DOC_TYPES.find((d) => d.id === form?.userDocumentType) || DOC_TYPES[0];
-  const rawGrandTotal = Number(activeDoc?.extractedRaw?.grandTotal || 0);
+  const rawGrandTotal = Number(activeDoc?.rawExtraction?.grandTotal || activeDoc?.verifiedData?.grandTotal || 0);
+  const isPdfDoc =
+    activeDoc?.mimeType === 'application/pdf' ||
+    String(activeDoc?.originalFilename || '').toLowerCase().endsWith('.pdf') ||
+    String(activeDoc?.cloudinaryUrl || '').toLowerCase().endsWith('.pdf');
+  const checks = activeDoc?.validationSummary?.checks || [];
 
   return (
     <div style={{ display: 'grid', gap: 18 }}>
@@ -318,7 +428,7 @@ export default function DocumentImportPage({ request, onNavigate }) {
               <FileText size={18} /> Bill &amp; Document Capture
             </h3>
             <p className="muted">
-              1. Upload invoice PDF or photo &rarr; 2. Verify extracted party, HSN, qty &amp; rates &rarr; 3. Post Purchase Bill, Sales Invoice, Order, or Challan.
+              1. Upload invoice PDF or photo &rarr; 2. Hybrid text + OCR extracts party, HSN, qty &amp; GST &rarr; 3. Verify and post safely.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -351,18 +461,26 @@ export default function DocumentImportPage({ request, onNavigate }) {
             </label>
 
             <label>
-              Attach Bill PDF or Image (Max 4 MB)
+              Attach Bill PDF(s) or Image(s) (Max 4 MB each)
               <input
                 type="file"
+                multiple
                 accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
               />
-              <small className="muted">Supports PDF, JPG, PNG, WEBP. Non-invoice photos are rejected automatically.</small>
+              <small className="muted">
+                {selectedFiles.length > 0
+                  ? `${selectedFiles.length} file(s) selected: ${selectedFiles.map((f) => f.name).join(', ')}`
+                  : 'Digital PDFs extract fast via native text layer; scanned PDFs & photos use vision OCR.'}
+              </small>
             </label>
 
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <button type="submit" className="primary" style={{ width: '100%' }} disabled={uploading || !selectedFile}>
-                <Upload size={16} /> {uploading ? 'Reading Document…' : `Upload & Read as ${DOC_TYPES.find((t) => t.id === uploadAsType)?.short}`}
+              <button type="submit" className="primary" style={{ width: '100%' }} disabled={uploading || !selectedFiles.length}>
+                <Upload size={16} />{' '}
+                {uploading
+                  ? uploadProgress || 'Reading Document…'
+                  : `Upload & Read${selectedFiles.length > 1 ? ` (${selectedFiles.length})` : ''} as ${DOC_TYPES.find((t) => t.id === uploadAsType)?.short}`}
               </button>
             </div>
           </div>
@@ -373,6 +491,13 @@ export default function DocumentImportPage({ request, onNavigate }) {
         <div className="error banner" style={{ marginBottom: 0 }} onClick={() => setError('')}>
           <span>{error}</span>
           <span>&times;</span>
+        </div>
+      )}
+
+      {notice && (
+        <div className="doc-notice-bar is-ok" style={{ marginBottom: 0 }} onClick={() => setNotice('')}>
+          <span>{notice}</span>
+          <span style={{ cursor: 'pointer' }}>&times;</span>
         </div>
       )}
 
@@ -415,24 +540,64 @@ export default function DocumentImportPage({ request, onNavigate }) {
           <div className="section-heading" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
             <div>
               <h3 style={{ marginBottom: 2 }}>
-                Verify Extracted Details &mdash; {activeDoc.originalFileName}
+                Verify Extracted Details &mdash; {activeDoc.originalFilename || 'Document'}
               </h3>
               <span className="muted">
-                Printed header detected: <b>{activeDoc.detectedHeader || 'Invoice'}</b> &middot; Saving to:{' '}
+                Header: <b>{activeDoc.detectedHeader || 'Invoice'}</b> &middot; Saving to:{' '}
                 <b>{currentDocTypeObj.label}</b>
+                {activeDoc.preprocessSummary?.extractedWith && (
+                  <> &middot; Mode: <span className="mono">{activeDoc.preprocessSummary.extractedWith}</span></>
+                )}
+                {activeDoc.timingsMs?.total ? (
+                  <> &middot; Processed in <b>{(activeDoc.timingsMs.total / 1000).toFixed(1)}s</b></>
+                ) : null}
               </span>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <span className={`pill ${activeDoc.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>
                 {activeDoc.status === 'posted' ? 'Posted to ERP' : 'Pending Verification'}
               </span>
+              {activeDoc.validationSummary?.overallState && (
+                <span className={`pill ${activeDoc.validationSummary.overallState === 'VERIFIED' ? 'pill-ok' : 'pill-warn'}`}>
+                  {activeDoc.validationSummary.overallState === 'VERIFIED' ? 'Checks Passed' : 'Needs Review'}
+                </span>
+              )}
+              {activeDoc.status !== 'posted' && (
+                <button type="button" className="small" onClick={handleRetryExtract} disabled={retrying}>
+                  <RotateCcw size={13} /> {retrying ? 'Re-Scanning…' : 'Re-Scan'}
+                </button>
+              )}
               {activeDoc.cloudinaryUrl && (
                 <a className="small" href={activeDoc.cloudinaryUrl} target="_blank" rel="noreferrer">
                   <ExternalLink size={13} /> Open Stored File
                 </a>
               )}
+              <button
+                type="button"
+                className="small"
+                disabled={deletingId === activeDoc._id}
+                onClick={() => handleDeleteDoc(activeDoc._id)}
+                title="Remove this capture"
+              >
+                <Trash2 size={13} /> {deletingId === activeDoc._id ? 'Deleting…' : 'Delete'}
+              </button>
             </div>
           </div>
+
+          {checks.length > 0 && activeDoc.status !== 'posted' && (
+            <div className="doc-notice-bar is-warn" style={{ marginBottom: 14 }}>
+              <div style={{ display: 'grid', gap: 4 }}>
+                <strong style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={14} /> Automated Verification Notes ({checks.length})
+                </strong>
+                {checks.map((c, idx) => (
+                  <div key={idx} className="muted" style={{ fontSize: 12 }}>
+                    &bull; {c.message}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="doc-studio-grid">
             {/* Left: Original File Viewer */}
@@ -440,14 +605,15 @@ export default function DocumentImportPage({ request, onNavigate }) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <strong style={{ fontSize: 13 }}>Source Document</strong>
                 <span className="muted" style={{ fontSize: 12 }}>
-                  {(Number(activeDoc.fileSizeBytes || 0) / 1024).toFixed(0)} KB
+                  {(Number(activeDoc.fileSize || 0) / 1024).toFixed(0)} KB
+                  {activeDoc.preprocessSummary?.pageCount ? ` · ${activeDoc.preprocessSummary.pageCount} pg` : ''}
                 </span>
               </div>
               {activeDoc.cloudinaryUrl ? (
-                activeDoc.fileType === 'pdf' ? (
+                isPdfDoc ? (
                   <iframe title="Uploaded Bill PDF" src={activeDoc.cloudinaryUrl} className="doc-preview-frame" />
                 ) : (
-                  <img src={activeDoc.cloudinaryUrl} alt={activeDoc.originalFileName} className="doc-preview-img" />
+                  <img src={activeDoc.cloudinaryUrl} alt={activeDoc.originalFilename} className="doc-preview-img" />
                 )
               ) : (
                 <div className="muted" style={{ padding: 24, textAlign: 'center' }}>Preview not available</div>
@@ -494,20 +660,25 @@ export default function DocumentImportPage({ request, onNavigate }) {
               {/* Party Resolution Box */}
               <div className={`doc-notice-bar ${partyMatched ? 'is-ok' : 'is-warn'}`}>
                 <div style={{ flex: '1 1 280px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
                     <Building2 size={15} />
                     <strong>
-                      {isSupplierMode ? 'Supplier / Vendor' : 'Customer / Buyer'}: {form.party.name || 'Not Detected'}
+                      {isInboundMode ? 'Supplier / Vendor' : 'Customer / Buyer'}: {form.party.name || 'Not Detected'}
                     </strong>
                     {form.party.gstin && <span className="pill">GSTIN: {form.party.gstin}</span>}
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>
                     {partyMatched
-                      ? `Matched with existing ${isSupplierMode ? 'Supplier' : 'Customer'} record.`
+                      ? `Matched with existing ${isInboundMode ? 'Supplier' : 'Customer'} record.`
                       : form.party.createParty
-                      ? `Not found in your ${isSupplierMode ? 'Suppliers' : 'Customers'}. Will create automatically when you post.`
-                      : `Select an existing ${isSupplierMode ? 'Supplier' : 'Customer'} from your master below.`}
+                      ? `Not found in your ${isInboundMode ? 'Suppliers' : 'Customers'}. Will create automatically when you post.`
+                      : `Select an existing ${isInboundMode ? 'Supplier' : 'Customer'} from your master below.`}
                   </div>
+                  {activeDoc.verifiedData?.evidence?.partyQuote && (
+                    <div className="mono muted" style={{ fontSize: 11, marginTop: 4 }}>
+                      Evidence: {activeDoc.verifiedData.evidence.partyQuote}
+                    </div>
+                  )}
                 </div>
 
                 {activeDoc.status !== 'posted' && (
@@ -541,7 +712,7 @@ export default function DocumentImportPage({ request, onNavigate }) {
                     )}
                     <select
                       style={{ minWidth: 210, maxWidth: 260 }}
-                      value={isSupplierMode ? form.party.supplierId : form.party.customerId}
+                      value={isInboundMode ? form.party.supplierId : form.party.customerId}
                       onChange={(e) => {
                         const val = e.target.value;
                         const picked = partyOptions.find((x) => x._id === val);
@@ -549,7 +720,7 @@ export default function DocumentImportPage({ request, onNavigate }) {
                           ...p,
                           party: {
                             ...p.party,
-                            [isSupplierMode ? 'supplierId' : 'customerId']: val,
+                            [isInboundMode ? 'supplierId' : 'customerId']: val,
                             createParty: !val,
                             name: picked ? picked.name : p.party.name,
                             gstin: picked?.gstin || p.party.gstin,
@@ -690,6 +861,8 @@ export default function DocumentImportPage({ request, onNavigate }) {
                               rate: 0,
                               discountPercent: 0,
                               gstRate: 18,
+                              sourceQuote: '',
+                              serialOrNotes: '',
                               matchConfidence: 'new',
                             },
                           ],
@@ -722,6 +895,11 @@ export default function DocumentImportPage({ request, onNavigate }) {
                           ) : (
                             <span className="pill pill-warn">
                               {it.createProduct ? 'New Product — Will Create on Post' : 'Unlinked Custom Line'}
+                            </span>
+                          )}
+                          {it.sourceQuote && (
+                            <span className="mono muted" style={{ fontSize: 11 }}>
+                              Source: {it.sourceQuote}
                             </span>
                           )}
                         </div>
@@ -956,39 +1134,46 @@ export default function DocumentImportPage({ request, onNavigate }) {
               </tr>
             </thead>
             <tbody>
-              {state.items.map((d) => (
-                <tr key={d._id}>
-                  <td>{new Date(d.createdAt).toLocaleDateString()}</td>
-                  <td>
-                    <strong>{d.originalFileName}</strong>
-                  </td>
-                  <td>{d.extractedRaw?.partyName || '—'}</td>
-                  <td>{DOC_TYPES.find((t) => t.id === d.userDocumentType)?.short || d.userDocumentType}</td>
-                  <td className="num">{money(d.extractedRaw?.grandTotal || 0)}</td>
-                  <td>
-                    <span className={`pill ${d.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>
-                      {d.linkedRecordLabel || (d.status === 'posted' ? 'Posted' : 'Needs Review')}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => {
-                          setActiveDoc(d);
-                          setForm(buildReviewState(d));
-                        }}
-                      >
-                        {d.status === 'posted' ? 'View' : 'Review & Post'}
-                      </button>
-                      <button type="button" className="small" onClick={() => handleDeleteDoc(d._id)} title="Delete capture">
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {state.items.map((d) => {
+                const partyName = d.verifiedData?.party?.name || d.rawExtraction?.seller?.name || d.rawExtraction?.buyer?.name || '—';
+                const totalVal = d.verifiedData?.grandTotal || d.rawExtraction?.grandTotal || 0;
+                return (
+                  <tr key={d._id}>
+                    <td>{new Date(d.createdAt).toLocaleDateString()}</td>
+                    <td>
+                      <strong>{d.originalFilename}</strong>
+                    </td>
+                    <td>{partyName}</td>
+                    <td>{DOC_TYPES.find((t) => t.id === d.userDocumentType)?.short || d.userDocumentType}</td>
+                    <td className="num">{money(totalVal)}</td>
+                    <td>
+                      <span className={`pill ${d.status === 'posted' ? 'pill-ok' : 'pill-warn'}`}>
+                        {d.linkedRecordLabel || (d.status === 'posted' ? 'Posted' : 'Needs Review')}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => handleSelectRow(d)}
+                        >
+                          {d.status === 'posted' ? 'View' : 'Review & Post'}
+                        </button>
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={deletingId === d._id}
+                          onClick={() => handleDeleteDoc(d._id)}
+                          title="Delete capture"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
               {!state.items.length && (
                 <tr>
                   <td colSpan="7" className="muted">
@@ -1026,9 +1211,9 @@ export default function DocumentImportPage({ request, onNavigate }) {
                 {state.learnings.map((l) => (
                   <tr key={l._id}>
                     <td className="mono">{l.vendorName || l.vendorKey}</td>
-                    <td>{DOC_TYPES.find((t) => t.id === l.preferredDocumentType)?.short || l.preferredDocumentType}</td>
-                    <td>{l.preferredSupplierId ? 'Linked Supplier' : l.preferredCustomerId ? 'Linked Customer' : '—'}</td>
-                    <td>{Object.keys(l.itemAliases || {}).length} items</td>
+                    <td>{DOC_TYPES.find((t) => t.id === l.preferredDocType)?.short || l.preferredDocType}</td>
+                    <td>{l.supplierId ? 'Linked Supplier' : l.customerId ? 'Linked Customer' : '—'}</td>
+                    <td>{(l.itemAliases || []).length} items</td>
                     <td>{l.correctionCount || 1}</td>
                     <td>
                       <button type="button" className="small" onClick={() => handleDeleteLearning(l._id)} title="Remove mapping">

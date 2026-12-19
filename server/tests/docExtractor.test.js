@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchExtractedDocument, validateRealDocument, buildVendorKey } from '../src/lib/docExtractor.js';
+import {
+  matchExtractedDocument,
+  validateRealDocument,
+  validateDocumentBusinessRules,
+  isValidGstin,
+  buildVendorKey,
+} from '../src/lib/docExtractor.js';
+import {
+  verifyFileSignature,
+  computeFileHash,
+  reconstructPageLines,
+} from '../src/lib/docPreprocess.js';
 
 test('matchExtractedDocument prioritizes user preference over printed TAX INVOICE header and detects missing supplier & products', () => {
   const extracted = {
@@ -136,4 +147,52 @@ test('matchExtractedDocument derives GST/VAT % from bottom tax totals & HSN summ
   assert.equal(result.items[0].quantity, 100);
   assert.equal(result.items[0].rate, 100);
   assert.equal(result.items[0].gstRate, 18);
+});
+
+test('docPreprocess verifies magic-byte signatures, computes SHA-256 hash, and aligns table rows', () => {
+  const pdfBuf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj');
+  const jpgBuf = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 1, 2, 3, 4, 5, 6, 7]);
+  const badBuf = Buffer.from('NOT_A_PDF_OR_IMAGE_AT_ALL_123456');
+
+  assert.equal(verifyFileSignature(pdfBuf, 'application/pdf').detectedMime, 'application/pdf');
+  assert.equal(verifyFileSignature(jpgBuf, 'image/jpeg').detectedMime, 'image/jpeg');
+  assert.equal(verifyFileSignature(badBuf, 'application/pdf').ok, false);
+  assert.equal(computeFileHash(pdfBuf).length, 64);
+
+  const aligned = reconstructPageLines([
+    { str: 'Cable A', x: 20, y: 500, width: 40 },
+    { str: '458756', x: 180, y: 500, width: 35 },
+    { str: '100 PCS', x: 280, y: 500, width: 45 },
+    { str: 'Next Row', x: 20, y: 480, width: 45 },
+  ]);
+  assert.match(aligned, /Cable A \| 458756 \| 100 PCS/);
+  assert.match(aligned, /Next Row/);
+});
+
+test('validateDocumentBusinessRules detects GSTIN format, math mismatch, missing HSN, and duplicate vouchers', () => {
+  assert.equal(isValidGstin('24AAACG1234A1Z5'), true);
+  assert.equal(isValidGstin('BADGSTIN'), false);
+
+  const matched = matchExtractedDocument({
+    extracted: {
+      isValidDocument: true,
+      documentNumber: 'INV-999',
+      seller: { name: 'New Steel Corp', gstin: 'BADGSTIN' },
+      grandTotal: 15000,
+      items: [{ description: 'MS Flange', quantity: 10, rate: 1000, gstRate: 18, hsnCode: '' }],
+    },
+  });
+
+  const summary = validateDocumentBusinessRules({
+    matched,
+    rawExtracted: { grandTotal: 15000 },
+    duplicates: { existingVoucher: { voucherNumber: 'INV-999', voucherType: 'Purchase' } },
+  });
+
+  assert.equal(summary.overallState, 'NEEDS_REVIEW');
+  assert.equal(summary.computedGrand, 11800);
+  assert.ok(summary.checks.some((c) => c.code === 'INVALID_GSTIN_FORMAT'));
+  assert.ok(summary.checks.some((c) => c.code === 'MISSING_HSN'));
+  assert.ok(summary.checks.some((c) => c.code === 'TOTAL_MISMATCH'));
+  assert.ok(summary.checks.some((c) => c.code === 'DUPLICATE_INVOICE_NUMBER'));
 });

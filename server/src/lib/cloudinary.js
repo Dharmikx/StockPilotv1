@@ -53,3 +53,35 @@ export async function uploadBufferToCloudinary({ buffer, filename, mimeType, fol
     format: data.format || '',
   };
 }
+
+export async function deleteFromCloudinary({ publicId, resourceType = 'image' }) {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+  if (!cloudName || !apiKey || !apiSecret || !publicId) return { skipped: true };
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signString = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const signature = crypto.createHash('sha1').update(signString).digest('hex');
+
+  for (const rType of [resourceType, 'image', 'raw'].filter((v, i, a) => v && a.indexOf(v) === i)) {
+    try {
+      const form = new FormData();
+      form.append('public_id', publicId);
+      form.append('api_key', apiKey);
+      form.append('timestamp', String(timestamp));
+      form.append('signature', signature);
+      const resp = await fetch(
+        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${encodeURIComponent(rType)}/destroy`,
+        { method: 'POST', body: form },
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && (data.result === 'ok' || data.result === 'not found')) {
+        return { ok: true, result: data.result };
+      }
+    } catch {
+      // Best effort cleanup; never block document deletion
+    }
+  }
+  return { ok: false };
+}
