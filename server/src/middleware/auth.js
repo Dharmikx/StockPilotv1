@@ -25,6 +25,7 @@ export async function auth(req, res, next) {
   try {
     const token = req.cookies.sp_token;
     if (!token) bad('Please sign in', 401);
+    if (!process.env.JWT_SECRET) bad('Server JWT configuration missing', 503);
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     const cacheKey = `auth:${payload.id}`;
     let cached = await cacheGet(cacheKey);

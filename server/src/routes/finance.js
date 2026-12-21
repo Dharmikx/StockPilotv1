@@ -233,17 +233,20 @@ router.post('/currencies', canFin, requireFinanceAdvanced, asyncRoute(async (req
 
 router.get('/vouchers', canFin, asyncRoute(async (req, res) => {
   const filter = { organizationId: org(req) };
-  if (req.query.voucherType) filter.voucherType = req.query.voucherType;
-  if (req.query.fromDate || req.query.toDate) {
+  const allowedVoucherTypes = ['Contra', 'Payment', 'Receipt', 'Journal', 'Sales', 'Purchase', 'Credit Note', 'Debit Note', 'Memo'];
+  if (typeof req.query.voucherType === 'string' && allowedVoucherTypes.includes(req.query.voucherType)) {
+    filter.voucherType = req.query.voucherType;
+  }
+  if ((typeof req.query.fromDate === 'string' && req.query.fromDate) || (typeof req.query.toDate === 'string' && req.query.toDate)) {
     filter.date = {};
-    if (req.query.fromDate) filter.date.$gte = new Date(req.query.fromDate);
-    if (req.query.toDate) {
+    if (typeof req.query.fromDate === 'string' && req.query.fromDate) filter.date.$gte = new Date(req.query.fromDate);
+    if (typeof req.query.toDate === 'string' && req.query.toDate) {
       const end = new Date(req.query.toDate);
       end.setHours(23, 59, 59, 999);
       filter.date.$lte = end;
     }
   }
-  if (req.query.ledgerId && validId(req.query.ledgerId)) {
+  if (typeof req.query.ledgerId === 'string' && validId(req.query.ledgerId)) {
     filter['entries.ledgerId'] = req.query.ledgerId;
   }
   const items = await Voucher.find(filter)
@@ -291,11 +294,12 @@ router.post('/vouchers', canFin, asyncRoute(async (req, res) => {
   } catch (e) {
     bad(e.message, 422);
   }
-  for (const e of d.entries) {
-    await owned(Ledger, e.ledgerId, org(req));
-    if (e.costCentreId) await owned(CostCentre, e.costCentreId, org(req));
-  }
-  if (d.partyLedgerId) await owned(Ledger, d.partyLedgerId, org(req));
+  const ledgerIds = [...new Set([...d.entries.map((e) => e.ledgerId), ...(d.partyLedgerId ? [d.partyLedgerId] : [])])];
+  const costCentreIds = [...new Set(d.entries.map((e) => e.costCentreId).filter(Boolean))];
+  await Promise.all([
+    ...ledgerIds.map((lid) => owned(Ledger, lid, org(req))),
+    ...costCentreIds.map((cid) => owned(CostCentre, cid, org(req))),
+  ]);
   const voucherNumber = d.voucherNumber?.trim() || (await nextVoucherNumber(org(req), d.voucherType));
   const doc = await Voucher.create({
     ...d,
@@ -303,7 +307,7 @@ router.post('/vouchers', canFin, asyncRoute(async (req, res) => {
     organizationId: org(req),
     createdBy: req.user.id,
   });
-  await AuditLog.create({ organizationId: org(req), actorId: req.user.id, action: 'create', entityType: 'Voucher', entityId: doc._id, after: doc.toObject() });
+  AuditLog.create({ organizationId: org(req), actorId: req.user.id, action: 'create', entityType: 'Voucher', entityId: doc._id, after: doc.toObject() }).catch(() => {});
   res.status(201).json(doc);
 }));
 
@@ -338,9 +342,11 @@ router.post('/vouchers/invoice', canFin, asyncRoute(async (req, res) => {
   }), req.body);
 
   const organizationId = org(req);
-  await owned(Ledger, d.partyLedgerId, organizationId);
-  await owned(Ledger, d.accountLedgerId, organizationId);
-  if (d.costCentreId) await owned(CostCentre, d.costCentreId, organizationId);
+  await Promise.all([
+    owned(Ledger, d.partyLedgerId, organizationId),
+    owned(Ledger, d.accountLedgerId, organizationId),
+    ...(d.costCentreId ? [owned(CostCentre, d.costCentreId, organizationId)] : []),
+  ]);
 
   const calc = computeItemInvoice(d.items, d.gstType);
   if (calc.grandTotal <= 0) bad('Invoice total must be greater than zero', 422);
@@ -413,7 +419,7 @@ router.post('/vouchers/invoice', canFin, asyncRoute(async (req, res) => {
     inventoryLines: calc.lines,
     createdBy: req.user.id,
   });
-  await AuditLog.create({ organizationId, actorId: req.user.id, action: 'create_invoice', entityType: 'Voucher', entityId: doc._id, after: doc.toObject() });
+  AuditLog.create({ organizationId, actorId: req.user.id, action: 'create_invoice', entityType: 'Voucher', entityId: doc._id, after: doc.toObject() }).catch(() => {});
   res.status(201).json(doc);
 }));
 

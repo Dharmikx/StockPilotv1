@@ -95,6 +95,29 @@ app.use(
 
 app.use(express.json({ limit: "512kb" }));
 
+// Recursively strip MongoDB operator keys ($ / .) from req.query to block NoSQL query injection.
+function sanitizeQueryObj(val) {
+  if (Array.isArray(val)) return val.map(sanitizeQueryObj);
+  if (val && typeof val === "object") {
+    const clean = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k.startsWith("$") || k.includes(".")) continue;
+      clean[k] = sanitizeQueryObj(v);
+    }
+    return clean;
+  }
+  return val;
+}
+app.use((req, res, next) => {
+  if (req.query && typeof req.query === "object") {
+    for (const k of Object.keys(req.query)) {
+      if (k.startsWith("$") || k.includes(".")) delete req.query[k];
+      else req.query[k] = sanitizeQueryObj(req.query[k]);
+    }
+  }
+  next();
+});
+
 // Protect state-changing requests from unapproved browser origins.
 app.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -126,6 +149,21 @@ app.use(
     handler: (req, res) =>
       res.status(429).json({
         error: "Authentication rate limit reached. Retry after the window.",
+      }),
+  }),
+);
+
+// Protect AI/OCR extraction endpoints from abuse and quota exhaustion
+app.use(
+  ["/api/documents/extract", "/api/documents/:id/retry"],
+  rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 40,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    handler: (req, res) =>
+      res.status(429).json({
+        error: "Document extraction rate limit reached. Please wait a few minutes.",
       }),
   }),
 );

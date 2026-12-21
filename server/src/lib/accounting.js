@@ -1,4 +1,4 @@
-import { cached } from './cache.js';
+import { cached, cacheGet, cacheSet, cacheDel } from './cache.js';
 
 export const roundMoney = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 
@@ -367,56 +367,60 @@ export function computeBillOutstandings({ ledgers, groups, vouchers, asOfDate = 
 }
 
 export async function ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre }) {
-  return cached('tally:defaults', 300, organizationId, async () => {
-    const existingGroups = await AccountGroup.find({ organizationId }).lean();
-    if (existingGroups.length > 0) return existingGroups;
+  const key = `tally:defaults:${organizationId}`;
+  if (await cacheGet(key)) return [];
+  const existingGroups = await AccountGroup.find({ organizationId }).lean();
+  if (existingGroups.length > 0) {
+    await cacheSet(key, true, 600);
+    return existingGroups;
+  }
 
-    const groups = await AccountGroup.insertMany(
-      DEFAULT_TALLY_GROUPS.map((g) => ({ ...g, organizationId })),
+  const groups = await AccountGroup.insertMany(
+    DEFAULT_TALLY_GROUPS.map((g) => ({ ...g, organizationId })),
+    { ordered: false },
+  ).catch(() => AccountGroup.find({ organizationId }).lean());
+
+  const groupMap = new Map(groups.map((g) => [g.name, g._id]));
+  const ledgerDocs = DEFAULT_TALLY_LEDGERS.filter((l) => groupMap.has(l.groupName)).map((l) => ({
+    organizationId,
+    name: l.name,
+    groupId: groupMap.get(l.groupName),
+    openingBalance: 0,
+    openingType: l.openingType,
+    taxType: l.taxType || 'none',
+    taxRate: l.taxRate || 0,
+    tdsSection: l.tdsSection || '',
+  }));
+
+  if (ledgerDocs.length) {
+    await Ledger.insertMany(ledgerDocs, { ordered: false }).catch(() => {});
+  }
+
+  await Currency.updateOne(
+    { organizationId, code: 'INR' },
+    { $setOnInsert: { organizationId, code: 'INR', symbol: '₹', name: 'Indian Rupee', exchangeRate: 1, isBase: true } },
+    { upsert: true },
+  ).catch(() => {});
+
+  const cat = await CostCategory.findOneAndUpdate(
+    { organizationId, name: 'Departments' },
+    { $setOnInsert: { organizationId, name: 'Departments', allocateRevenue: true } },
+    { upsert: true, new: true },
+  ).catch(() => null);
+
+  if (cat) {
+    await CostCentre.insertMany(
+      ['Production', 'Quality Control', 'Store & Logistics', 'Administration', 'Toolroom'].map((name) => ({
+        organizationId,
+        name,
+        categoryId: cat._id,
+      })),
       { ordered: false },
-    ).catch(() => AccountGroup.find({ organizationId }).lean());
-
-    const groupMap = new Map(groups.map((g) => [g.name, g._id]));
-    const ledgerDocs = DEFAULT_TALLY_LEDGERS.filter((l) => groupMap.has(l.groupName)).map((l) => ({
-      organizationId,
-      name: l.name,
-      groupId: groupMap.get(l.groupName),
-      openingBalance: 0,
-      openingType: l.openingType,
-      taxType: l.taxType || 'none',
-      taxRate: l.taxRate || 0,
-      tdsSection: l.tdsSection || '',
-    }));
-
-    if (ledgerDocs.length) {
-      await Ledger.insertMany(ledgerDocs, { ordered: false }).catch(() => {});
-    }
-
-    await Currency.updateOne(
-      { organizationId, code: 'INR' },
-      { $setOnInsert: { organizationId, code: 'INR', symbol: '₹', name: 'Indian Rupee', exchangeRate: 1, isBase: true } },
-      { upsert: true },
     ).catch(() => {});
+  }
 
-    const cat = await CostCategory.findOneAndUpdate(
-      { organizationId, name: 'Departments' },
-      { $setOnInsert: { organizationId, name: 'Departments', allocateRevenue: true } },
-      { upsert: true, new: true },
-    ).catch(() => null);
-
-    if (cat) {
-      await CostCentre.insertMany(
-        ['Production', 'Quality Control', 'Store & Logistics', 'Administration', 'Toolroom'].map((name) => ({
-          organizationId,
-          name,
-          categoryId: cat._id,
-        })),
-        { ordered: false },
-      ).catch(() => {});
-    }
-
-    return groups;
-  });
+  await cacheSet(key, true, 600);
+  return groups;
 }
 
 export async function syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier }, force = false) {
@@ -513,13 +517,17 @@ export async function syncPartiesToLedgers(organizationId, { AccountGroup, Ledge
     }
     return created;
   };
-  if (force) return runSync();
-  return cached('tally:partiesSynced', 180, organizationId, runSync);
+  const syncKey = `tally:partiesSynced:${organizationId}`;
+  if (!force && (await cacheGet(syncKey))) return [];
+  const created = await runSync();
+  await cacheSet(syncKey, true, 120);
+  return created;
 }
 
 // Fast O(1) single-party ledger upsert (avoids scanning 5 collections on customer/supplier creation).
 export async function syncSinglePartyLedger(organizationId, partyDoc, kind, { AccountGroup, Ledger, Currency, CostCategory, CostCentre }) {
   if (!partyDoc) return null;
+  await cacheDel(`tally:partiesSynced:${organizationId}`);
   await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
   const isCust = kind === 'customer';
   const groupName = isCust ? 'Sundry Debtors' : 'Sundry Creditors';

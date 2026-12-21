@@ -37,6 +37,7 @@ const HRAdminSuite = React.lazy(() => import('./pages/HRAdminSuite.jsx'));
 const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
 const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.jsx'));
+const LandingPage = React.lazy(() => import('./pages/LandingPage.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -384,82 +385,18 @@ function App() {
 
   if (!user) {
     return (
-      <main className="auth">
-        <div className="auth-info">
-          <div className="hero-glow" />
-          <div className="hero-grid" />
-          <div className="logo"><Boxes size={34} /> StockPilot ERP <span className="logo-dot">●</span></div>
-          <div className="hero-content">
-            <div className="hero-badge">● COMPLETE MANUFACTURING ERP</div>
-            <h1>Finance, HR &amp;<br />Shopfloor.<br /><em>Perfectly in sync.</em></h1>
-            <p>Full-stack manufacturing ERP with Tally-grade Accounting &amp; GST, HR &amp; Payroll, Production Routing, Quality Control, Toolroom &amp; Inventory.</p>
-            <div className="hero-visual">
-              <div className="hero-visual-top"><span>UNIFIED FACTORY COMMAND</span><span className="pulse-dot">● All modules active</span></div>
-              <div className="hero-bars">{[42, 70, 55, 86, 64, 94, 73, 100, 82, 92].map((v, i) => <div key={i} style={{ height: v + '%', animationDelay: i * 0.12 + 's' }} />)}</div>
-              <div className="hero-visual-bottom"><span>Tally Finance · HR Payroll · MES</span><strong>Real-time sync</strong></div>
-            </div>
-            <div className="auth-stats"><span>Tally Accounting &amp; GST</span><span>HR, Attendance &amp; Payroll</span><span>MES &amp; Quality Control</span></div>
-          </div>
-        </div>
-        <div className="auth-side">
-          <form className="auth-form" onSubmit={authSubmit}>
-            <div className="eyebrow">WELCOME TO STOCKPILOT ERP</div>
-            <h2>{{ login: 'Welcome back', register: 'Register your company', employee: 'Join your company', forgot: 'Reset your password', resend: 'Verify your account', verify: 'Confirm your email', reset: 'Set a new password' }[mode]}</h2>
-            <p className="muted">{{ login: 'Your manufacturing, finance, and HR operations in one place.', register: 'Register your factory first. After owner email verification, receive your six-letter joining code.', employee: 'Enter your verified company code to join an existing workspace.', forgot: 'We will email you a secure password reset link.', resend: 'Request a new verification link.', verify: 'Confirm your email address to activate your workspace.', reset: 'Choose a strong new password.' }[mode]}</p>
-            {mode === 'register' && (
-              <>
-                <label>Company name<input name="organization" required placeholder="Acme Industries" /></label>
-                <label>Company email<input name="companyEmail" type="email" required placeholder="office@company.com" /></label>
-                <label>GST number (optional)<input name="gstNumber" placeholder="24AAAAA0000A1Z5" /></label>
-                <label>Company address<input name="address" required minLength={5} placeholder="Factory address, city, state" /></label>
-                <label>Phone (optional)<input name="phone" /></label>
-                <label>Factory type<SearchSelect name="factoryType"><option value="manufacturer">In-house manufacturer</option><option value="job_worker">Job worker</option></SearchSelect></label>
-                <label>Full name<input name="name" required placeholder="Your name" /></label>
-                <label>Username<input name="username" required minLength={3} pattern="[a-zA-Z0-9_]{3,30}" placeholder="your_username" /></label>
-              </>
-            )}
-            {mode === 'employee' && (
-              <>
-                <label>Six-letter company code<input name="companyCode" required minLength={6} maxLength={6} placeholder="ABCDEF" /></label>
-                <label>Full name<input name="name" required /></label>
-                <label>Username<input name="username" required minLength={3} /></label>
-                <label>Requested department / role
-                  <SearchSelect name="requestedRole" required>
-                    <option value="worker">Worker / Labourer / Machine Operator</option>
-                    <option value="production_supervisor">Production Supervisor</option>
-                    <option value="production_manager">Production Manager</option>
-                    <option value="production_user">Production User</option>
-                    <option value="qc_inspector">QC Inspector</option>
-                    <option value="quality_manager">Quality Manager</option>
-                    <option value="store_supervisor">Store Supervisor</option>
-                    <option value="store_manager">Store Manager</option>
-                    <option value="store_user">Store / Toolroom</option>
-                    <option value="finance_manager">Finance Manager</option>
-                    <option value="accountant">Accountant</option>
-                    <option value="hr_manager">HR Manager</option>
-                    <option value="hr_executive">HR Executive</option>
-                    <option value="viewer">Viewer</option>
-                  </SearchSelect>
-                </label>
-                <p className="muted">Your selected role requires owner/admin approval.</p>
-              </>
-            )}
-            {['register', 'employee', 'forgot', 'resend'].includes(mode) && <label>Work email<input type="email" name="email" required placeholder="you@company.com" /></label>}
-            {mode === 'login' && <label>Email or username<input name="identifier" required placeholder="you@company.com or username" /></label>}
-            {['register', 'employee', 'login', 'reset'].includes(mode) && <label>Password<input type="password" name="password" required minLength={mode === 'login' ? 1 : 10} placeholder="At least 10 characters" /></label>}
-            {notice && <p className="success-message">{notice}</p>}
-            {error && <p className="error">{error}</p>}
-            <button disabled={busy} className="primary">{busy ? 'Please wait…' : { login: 'Sign in', register: 'Register company', employee: 'Join company', forgot: 'Send reset link', resend: 'Resend verification', verify: 'Verify email', reset: 'Update password' }[mode]}</button>
-            <div className="auth-links">
-              <button type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setNotice(''); }}>{mode === 'login' ? 'Create a workspace' : 'Back to sign in'}</button>
-              {mode === 'login' && <button type="button" onClick={() => { setMode('employee'); setError(''); setNotice(''); }}>Join with company code</button>}
-              {mode === 'login' && <button type="button" onClick={() => { setMode('forgot'); setError(''); }}>Forgot password?</button>}
-              {mode === 'login' && <button type="button" onClick={() => { setMode('resend'); setError(''); }}>Resend verification</button>}
-            </div>
-          </form>
-          <p className="auth-footer">SECURE OPERATIONS · VERIFIED EMAIL ACCESS</p>
-        </div>
-      </main>
+      <Suspense fallback={<div className="lp-root"><div className="lp-intro-overlay"><div className="lp-intro-center"><h2>Loading StockPilot…</h2></div></div></div>}>
+        <LandingPage
+          mode={mode}
+          setMode={setMode}
+          authSubmit={authSubmit}
+          busy={busy}
+          error={error}
+          setError={setError}
+          notice={notice}
+          setNotice={setNotice}
+        />
+      </Suspense>
     );
   }
 

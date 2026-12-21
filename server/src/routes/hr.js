@@ -353,10 +353,14 @@ router.post('/employees/sync-operators', canHR, asyncRoute(async (req, res) => {
 
 router.get('/attendance', asyncRoute(async (req, res) => {
   const filter = { organizationId: org(req) };
-  if (req.query.date) filter.date = req.query.date;
-  else if (req.query.month && req.query.year) {
-    const prefix = `${req.query.year}-${String(req.query.month).padStart(2, '0')}`;
-    filter.date = { $regex: `^${prefix}` };
+  if (typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) {
+    filter.date = req.query.date;
+  } else if (req.query.month && req.query.year) {
+    const m = Math.max(1, Math.min(12, Number(req.query.month) || 0));
+    const y = Math.max(2020, Math.min(2100, Number(req.query.year) || 0));
+    if (m && y) {
+      filter.date = { $regex: `^${y}-${String(m).padStart(2, '0')}` };
+    }
   }
   if (!hrRoles.includes(req.user.role)) {
     const me = await resolveMyEmployee(req);
@@ -426,10 +430,14 @@ router.post('/leaves', asyncRoute(async (req, res) => {
   }), req.body);
 
   let targetId = d.employeeId;
-  if (!hrRoles.includes(req.user.role) || !targetId) {
+  if (!hrRoles.includes(req.user.role)) {
     const me = await resolveMyEmployee(req);
-    if (!me && !targetId) bad('Link your user account to an Employee record in HR first', 422);
-    targetId = me?._id ? String(me._id) : targetId;
+    if (!me) bad('Link your user account to an Employee record in HR first', 422);
+    targetId = String(me._id);
+  } else if (!targetId) {
+    const me = await resolveMyEmployee(req);
+    if (!me) bad('Select an employee for this leave request', 422);
+    targetId = String(me._id);
   }
   const emp = await owned(Employee, targetId, org(req));
   let days;
@@ -480,7 +488,10 @@ router.get('/payroll', asyncRoute(async (req, res) => {
   if (isAdminHR) return res.json({ items: runs });
   const me = await resolveMyEmployee(req);
   const filtered = runs.map((run) => ({
-    ...run,
+    _id: run._id,
+    month: run.month,
+    year: run.year,
+    status: run.status,
     items: me ? run.items.filter((i) => String(i.employeeId) === String(me._id)) : [],
   }));
   res.json({ items: filtered });
@@ -647,10 +658,14 @@ router.get('/advances', asyncRoute(async (req, res) => {
 router.post('/advances', asyncRoute(async (req, res) => {
   const d = parse(z.object({ employeeId: id.optional(), amount: z.number().positive(), purpose: text, monthlyRecovery: z.number().positive() }), req.body);
   let targetId = d.employeeId;
-  if (!hrRoles.includes(req.user.role) || !targetId) {
+  if (!hrRoles.includes(req.user.role)) {
     const me = await resolveMyEmployee(req);
-    if (!me && !targetId) bad('Employee record required', 422);
-    targetId = me?._id ? String(me._id) : targetId;
+    if (!me) bad('Employee record required', 422);
+    targetId = String(me._id);
+  } else if (!targetId) {
+    const me = await resolveMyEmployee(req);
+    if (!me) bad('Select an employee for this advance', 422);
+    targetId = String(me._id);
   }
   await owned(Employee, targetId, org(req));
   res.status(201).json(await EmployeeAdvance.create({ ...d, employeeId: targetId, organizationId: org(req) }));
@@ -686,10 +701,14 @@ router.post('/expenses', asyncRoute(async (req, res) => {
     description: z.string().max(500).default(''),
   }), req.body);
   let targetId = d.employeeId;
-  if (!hrRoles.includes(req.user.role) || !targetId) {
+  if (!hrRoles.includes(req.user.role)) {
     const me = await resolveMyEmployee(req);
-    if (!me && !targetId) bad('Employee record required', 422);
-    targetId = me?._id ? String(me._id) : targetId;
+    if (!me) bad('Employee record required', 422);
+    targetId = String(me._id);
+  } else if (!targetId) {
+    const me = await resolveMyEmployee(req);
+    if (!me) bad('Select an employee for this expense claim', 422);
+    targetId = String(me._id);
   }
   await owned(Employee, targetId, org(req));
   res.status(201).json(await ExpenseClaim.create({ ...d, employeeId: targetId, organizationId: org(req) }));

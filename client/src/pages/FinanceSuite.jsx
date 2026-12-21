@@ -178,10 +178,11 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     try {
       await fn();
       if (okMsg) setNotice(okMsg);
-      await loadAll(tab !== 'gateway' && tab !== 'vouchers' && tab !== 'masters' && tab !== 'statements');
+      setBusy(false);
+      // Background refresh keeps UI immediately interactive after saving a voucher/invoice/ledger
+      void loadAll(tab !== 'gateway' && tab !== 'vouchers' && tab !== 'masters' && tab !== 'statements');
     } catch (e) {
       setErr(e.message);
-    } finally {
       setBusy(false);
     }
   }
