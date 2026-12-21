@@ -60,6 +60,16 @@ export const FEATURE_META = [
 
 export const MODULES = [
   {
+    id: 'Demo Guide',
+    page: 'Demo Guide',
+    demoOnly: true,
+    label: 'Product Guide & Tour',
+    group: 'Overview',
+    icon: BookOpen,
+    desc: 'Interactive guide explaining every StockPilot module & live data tour',
+    keywords: 'demo tour guide overview manual how to start',
+  },
+  {
     id: 'Dashboard',
     page: 'Dashboard',
     label: 'Operations Hub',
@@ -331,6 +341,7 @@ export const FINANCE_ROLES = ['owner', 'admin', 'finance_manager', 'accountant']
 export function isModuleVisible(mod, user, featureFlags = {}) {
   if (!user) return false;
   if (user.role === 'worker') return false;
+  if (mod.demoOnly && !user.isDemo) return false;
 
   // Company-wide advanced module toggles apply to EVERYONE (including owner/admin)
   if (mod.featureFlag && featureFlags?.[mod.featureFlag] === false) {

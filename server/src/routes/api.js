@@ -209,6 +209,26 @@ router.patch('/company/features',permit('owner','admin'),asyncRoute(async(req,re
  const company=await Organization.findByIdAndUpdate(req.user.organizationId,{$set:{featureFlags:d}},{new:true}).lean();
  res.json({company});
 }));
+router.post('/company/categories',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{
+ const d=parse(z.object({label:z.string().trim().min(1).max(60)}),req.body);
+ const orgDoc=await Organization.findById(req.user.organizationId).lean();
+ if(!orgDoc)bad('Company not found',404);
+ const defaults={unclassified:'Unclassified / legacy',customer_owned:'Customer-supplied material / component',manufactured:'In-house manufactured product',raw_material:'Raw material',stationery:'Office stationery',machine_spare:'Machine spare / equipment part',consumable:'Consumable',miscellaneous:'Miscellaneous'};
+ const existing=(orgDoc.customCategories||[]);
+ const baseKey=d.label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40)||'custom_cat';
+ const dupDefault=Object.entries(defaults).find(([k,v])=>k===baseKey||v.toLowerCase()===d.label.toLowerCase());
+ if(dupDefault)return res.json({company:orgDoc,category:{key:dupDefault[0],label:dupDefault[1]}});
+ const dupCustom=existing.find(c=>c.key===baseKey||String(c.label||'').toLowerCase()===d.label.toLowerCase());
+ if(dupCustom)return res.json({company:orgDoc,category:dupCustom});
+ const cat={key:baseKey,label:d.label};
+ const company=await Organization.findByIdAndUpdate(req.user.organizationId,{$push:{customCategories:cat}},{new:true}).lean();
+ res.status(201).json({company,category:cat});
+}));
+router.post('/company/units',asyncRoute(async(req,res,next)=>{if(['owner','admin','store_user','store_supervisor','store_manager','production_user','production_supervisor','production_manager'].includes(req.user.role)||req.user.permissions?.canCreateProduct===true)return next();return next(Object.assign(new Error('Permission denied'),{status:403}))}),asyncRoute(async(req,res)=>{
+ const d=parse(z.object({unit:z.string().trim().toLowerCase().min(1).max(24).regex(/^[a-z0-9./_-]+$/,'Use letters, numbers, -, _, ., / only')}),req.body);
+ const company=await Organization.findByIdAndUpdate(req.user.organizationId,{$addToSet:{customUnits:d.unit}},{new:true}).lean();
+ res.status(201).json({company,unit:d.unit});
+}));
 router.get('/team',permit('owner','admin'),asyncRoute(async(req,res)=>{const users=await User.find({organizationId:req.user.organizationId}).select('-passwordHash').lean();res.json({items:users})}));
 router.patch('/team/:id/role',permit('owner','admin'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({role:z.enum(assignableRoles)}),req.body);
@@ -237,8 +257,8 @@ router.post('/warehouses',permit('owner','admin','store_user'),asyncRoute(async(
 router.get('/suppliers',list(Supplier));
 router.post('/suppliers',asyncRoute(async(req,res,next)=>{if(['owner','admin','store_user','finance_manager','accountant'].includes(req.user.role)||req.user.permissions?.canCreateSupplier===true)return next();return next(Object.assign(new Error('Permission denied'),{status:403}))}),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,email:z.union([z.string().email(),z.literal('')]).default(''),phone:z.string().max(30).default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const doc=await Supplier.create({...d,organizationId:org(req)});await syncSinglePartyLedger(org(req),doc,'supplier',{AccountGroup,Ledger,Currency,CostCategory,CostCentre}).catch(()=>{});res.status(201).json(doc)}));
 router.get('/products',list(Product));
-router.post('/products',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,sku:text,unit:z.enum(['pcs','kg','box','meter']).default('pcs'),category:z.enum(['unclassified','customer_owned','manufactured','raw_material','stationery','machine_spare','consumable','miscellaneous']).default('unclassified'),description:z.string().max(500).default(''),reorderPoint:z.number().int().min(0).default(10)}),req.body);res.status(201).json(await Product.create({...d,organizationId:org(req)}))}));
-router.patch('/products/:id',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text.optional(),reorderPoint:z.number().int().min(0).optional(),active:z.boolean().optional()}).strict(),req.body);const doc=await Product.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});if(!doc)bad('Product not found',404);res.json(doc)}));
+router.post('/products',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,sku:text,unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),category:z.string().trim().min(1).max(60).default('unclassified'),description:z.string().max(500).default(''),reorderPoint:z.number().int().min(0).default(10)}),req.body);res.status(201).json(await Product.create({...d,organizationId:org(req)}))}));
+router.patch('/products/:id',permit('owner','admin','store_user','store_supervisor','store_manager'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text.optional(),category:z.string().trim().min(1).max(60).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).optional(),reorderPoint:z.number().int().min(0).optional(),active:z.boolean().optional()}).strict(),req.body);const doc=await Product.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});if(!doc)bad('Product not found',404);res.json(doc)}));
 router.get('/stock',asyncRoute(async(req,res)=>{const rows=await Stock.find({organizationId:org(req)}).populate('productId','name sku unit reorderPoint').populate('warehouseId','name code').sort({updatedAt:-1}).limit(500);res.json({items:rows})}));
 router.get('/movements',asyncRoute(async(req,res)=>{const rows=await Movement.find({organizationId:org(req)}).populate('productId','name sku').populate('warehouseId','name code').sort({createdAt:-1}).limit(100);res.json({items:rows})}));
 router.post('/stock/adjust',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
@@ -321,7 +341,7 @@ router.post('/manufacturingboms',permit('owner','admin','production_user'),async
   productId:id,
   role:z.enum(['raw_material','packing_material','consumable','sub_component','other']).default('raw_material'),
   quantityPerUnit:z.number().nonnegative(),
-  unit:z.enum(['pcs','kg','gram','meter','box','liter','set']).default('pcs'),
+  unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),
   wastagePercent:z.number().min(0).max(100).default(0),
   supplierId:id.optional(),
   notes:z.string().max(300).default('')
@@ -399,7 +419,7 @@ router.post('/manufacturingworkorders',permit('owner','admin','production_user')
 }));
 router.get('/jobworkscrap',list(JobWorkScrap));
 router.post('/jobworkscrap',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({jobWorkOrderId:id,batchId:id.optional(),materialDescription:text,quantity:z.number().positive(),unit:z.enum(['kg','pcs','gram','meter']),source:z.enum(['chips','offcuts','rejected_parts','other']),ownership:z.enum(['customer','factory']).default('customer'),agreementReference:z.string().max(200).default(''),notes:z.string().max(1000).default('')}),req.body);
+ const d=parse(z.object({jobWorkOrderId:id,batchId:id.optional(),materialDescription:text,quantity:z.number().positive(),unit:z.string().trim().toLowerCase().min(1).max(24).default('kg'),source:z.enum(['chips','offcuts','rejected_parts','other']),ownership:z.enum(['customer','factory']).default('customer'),agreementReference:z.string().max(200).default(''),notes:z.string().max(1000).default('')}),req.body);
  await owned(JobWorkOrder,d.jobWorkOrderId,org(req));if(d.batchId){const b=await owned(ProductionBatch,d.batchId,org(req));if(b.orderType!=='jobwork'||String(b.orderId)!==d.jobWorkOrderId)bad('Scrap batch mismatch',422)}if(d.ownership==='factory'&&!d.agreementReference.trim())bad('Written scrap ownership agreement reference required',422);
  const doc=await JobWorkScrap.create({...d,organizationId:org(req),recordedBy:req.user.id});res.status(201).json(doc);
 }));
@@ -946,7 +966,7 @@ router.get('/toolmovements',list(ToolMovement));
 router.get('/toolbalances',asyncRoute(async(req,res)=>res.json({items:await ToolBalance.find({organizationId:org(req)}).populate('toolId','name code category manufacturerCode reorderPoint unit').lean()})));
 router.get('/toolregrinds',list(ToolRegrindBatch));
 router.post('/toolitems',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({code:text,name:text,category:z.enum(['insert','endmill','drill','chamfer','special','other']),manufacturer:z.string().default(''),manufacturerCode:z.string().default(''),grade:z.string().default(''),diameter:z.number().min(0).optional(),unit:z.enum(['pcs','edges']).default('pcs'),reorderPoint:z.number().int().min(0).default(5),notes:z.string().default('')}),req.body);
+ const d=parse(z.object({code:text,name:text,category:z.enum(['insert','endmill','drill','chamfer','special','other']),manufacturer:z.string().default(''),manufacturerCode:z.string().default(''),grade:z.string().default(''),diameter:z.number().min(0).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),reorderPoint:z.number().int().min(0).default(5),notes:z.string().default('')}),req.body);
  const doc=await ToolItem.create({...d,organizationId:org(req)});await ToolBalance.create({organizationId:org(req),toolId:doc._id});res.status(201).json(doc);
 }));
 const toolChanges={purchase:['available',1],issue:['available',-1,'issued',1],return_usable:['issued',-1,'available',1],return_worn:['issued',-1,'worn',1],scrap:['worn',-1,'scrapped',1]};

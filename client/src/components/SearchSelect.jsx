@@ -280,6 +280,7 @@ export default function SearchSelect({
           entityType={resolvedCreateType}
           initialName={qcInitialName}
           defaults={createDefaults}
+          request={fetchFn}
           onClose={() => setQcOpen(false)}
           onCreated={handleCreated}
         />

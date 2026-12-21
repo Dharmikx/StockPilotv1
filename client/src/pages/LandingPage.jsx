@@ -145,6 +145,7 @@ export default function LandingPage({
   setError,
   notice,
   setNotice,
+  onEnterDemo,
 }) {
   const autoOpenAuth = ['verify', 'reset'].includes(mode) || new URLSearchParams(window.location.search).has('auth');
   const [authOpen, setAuthOpen] = useState(autoOpenAuth);
@@ -187,6 +188,9 @@ export default function LandingPage({
               </nav>
 
               <div className="lp-nav-actions">
+                <button type="button" className="lp-nav-link-btn" onClick={() => onEnterDemo?.()}>
+                  Live Demo
+                </button>
                 <button type="button" className="lp-nav-link-btn" onClick={() => openAuth('register')}>
                   Create Company
                 </button>
@@ -220,14 +224,17 @@ export default function LandingPage({
                   </p>
 
                   <div className="lp-hero-cta-row">
-                    <button type="button" className="lp-amber-cta" onClick={() => openAuth('register')}>
-                      <span>Start Company Workspace</span>
+                    <button type="button" className="lp-amber-cta" onClick={() => onEnterDemo?.()}>
+                      <span>Explore Live ERP Demo (No Login)</span>
                       <span className="lp-pill-icon dark">
                         <ArrowUpRight size={14} />
                       </span>
                     </button>
+                    <button type="button" className="lp-ghost-cta" onClick={() => openAuth('register')}>
+                      Create Workspace
+                    </button>
                     <button type="button" className="lp-ghost-cta" onClick={() => openAuth('employee')}>
-                      Join with Company Code
+                      Company Code
                     </button>
                   </div>
 
@@ -344,8 +351,8 @@ export default function LandingPage({
             </div>
 
             <div className="lp-hero-notch">
-              <button type="button" className="lp-notch-cta" onClick={() => openAuth('login')}>
-                <span>Open ERP Workspace</span>
+              <button type="button" className="lp-notch-cta" onClick={() => onEnterDemo?.()}>
+                <span>Try Live Read-Only ERP Demo</span>
                 <span className="lp-pill-icon dark">
                   <ArrowUpRight size={14} />
                 </span>

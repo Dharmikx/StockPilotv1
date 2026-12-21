@@ -13,6 +13,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { API_BASE } from '../lib/api.js';
+import { getCategoryMap, getStockUnits } from '../lib/catalogOptions.js';
 
 const DOC_TYPES = [
   { id: 'purchase_bill', label: 'Purchase Bill', short: 'Purchase' },
@@ -124,7 +125,7 @@ function buildReviewState(doc, extractedOverride) {
   };
 }
 
-export default function DocumentImportPage({ request, onNavigate }) {
+export default function DocumentImportPage({ request, onNavigate, company = null, demoMode = false }) {
   const [state, setState] = useState({
     items: [],
     learnings: [],
@@ -186,6 +187,10 @@ export default function DocumentImportPage({ request, onNavigate }) {
 
   const handleExtract = async (e) => {
     e.preventDefault();
+    if (demoMode) {
+      setError('Read-Only Live Demo: new document uploads are disabled here. Inspect the seeded Tax Invoice review draft below, or create a free workspace to scan live PDFs.');
+      return;
+    }
     if (!selectedFiles.length) {
       setError('Select at least one PDF or invoice image (JPG, PNG, WEBP) first.');
       return;
@@ -878,7 +883,8 @@ export default function DocumentImportPage({ request, onNavigate }) {
                   const sub = Number(it.quantity || 0) * Number(it.rate || 0) * (1 - Number(it.discountPercent || 0) / 100);
                   const taxAmt = form.gstType === 'exempt' ? 0 : (sub * Number(it.gstRate || 0)) / 100;
                   const lineTotal = sub + taxAmt;
-                  const unitOptions = BASE_UNITS.includes(it.unit) ? BASE_UNITS : [it.unit, ...BASE_UNITS].filter(Boolean);
+                  const unitOptions = getStockUnits(company, [it.unit]);
+                  const categoryOptions = Object.entries(getCategoryMap(company));
                   const taxRateNum = Number(it.gstRate || 0);
                   const taxOptions = BASE_TAX_RATES.includes(taxRateNum)
                     ? BASE_TAX_RATES
@@ -980,7 +986,7 @@ export default function DocumentImportPage({ request, onNavigate }) {
                                 value={it.newProductCategory}
                                 onChange={(e) => updateItem(idx, { newProductCategory: e.target.value })}
                               >
-                                {PRODUCT_CATEGORIES.map(([k, lbl]) => (
+                                {categoryOptions.map(([k, lbl]) => (
                                   <option key={k} value={k}>
                                     {lbl}
                                   </option>

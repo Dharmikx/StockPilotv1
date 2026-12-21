@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Trash2, Wrench, Package, Calculator, Layers } from 'lucide-react';
 import SearchSelect from './SearchSelect.jsx';
 import ExportBar from './ExportBar.jsx';
+import { getStockUnits } from '../lib/catalogOptions.js';
 
 const MATERIAL_ROLES = [
   ['raw_material', 'Raw Material (Bar / Sheet / Casting)'],
@@ -265,7 +266,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                     </td>
                     <td style={{ minWidth: 115 }}>
                       <select value={m.unit} onChange={(e) => updateMat(idx, 'unit', e.target.value)}>
-                        {['pcs', 'kg', 'gram', 'meter', 'box', 'liter', 'set'].map((u) => <option key={u}>{u}</option>)}
+                        {getStockUnits(company, [m.unit]).map((u) => <option key={u}>{u}</option>)}
                       </select>
                     </td>
                     <td style={{ minWidth: 115 }}>

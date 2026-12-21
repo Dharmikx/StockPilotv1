@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
+import { getCategoryMap, getStockUnits } from '../lib/catalogOptions.js';
 
 const TITLES = {
   party: 'Create Party / Ledger (Alt+C)',
@@ -30,6 +31,8 @@ export default function QuickCreateModal({
   entityType,
   initialName = '',
   defaults = {},
+  request = apiRequest,
+  company = null,
   onClose,
   onCreated,
 }) {
@@ -37,6 +40,11 @@ export default function QuickCreateModal({
   const [err, setErr] = useState('');
   const [groups, setGroups] = useState(defaults.groups || []);
   const [form, setForm] = useState({});
+  const [customComp, setCustomComp] = useState(company);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatLabel, setNewCatLabel] = useState('');
+  const [addingUnit, setAddingUnit] = useState(false);
+  const [newUnitName, setNewUnitName] = useState('');
 
   const isPartyOrLedger = entityType === 'party' || entityType === 'ledger';
 
@@ -90,7 +98,7 @@ export default function QuickCreateModal({
           }));
         }
       } else {
-        apiRequest('/finance/groups')
+        request('/finance/groups')
           .then((r) => {
             const list = r.items || [];
             setGroups(list);
@@ -125,9 +133,53 @@ export default function QuickCreateModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  useEffect(() => {
+    setCustomComp(company);
+  }, [company]);
+
   if (!open) return null;
 
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
+
+  async function saveNewCategory() {
+    if (!newCatLabel.trim()) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await request('/company/categories', 'POST', { label: newCatLabel.trim() });
+      if (r?.company) {
+        setCustomComp(r.company);
+        window.dispatchEvent(new CustomEvent('sp-company-updated', { detail: r.company }));
+      }
+      if (r?.category?.key) set('category', r.category.key);
+      setNewCatLabel('');
+      setAddingCat(false);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNewUnit() {
+    if (!newUnitName.trim()) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await request('/company/units', 'POST', { unit: newUnitName.trim().toLowerCase() });
+      if (r?.company) {
+        setCustomComp(r.company);
+        window.dispatchEvent(new CustomEvent('sp-company-updated', { detail: r.company }));
+      }
+      if (r?.unit) set('unit', r.unit);
+      setNewUnitName('');
+      setAddingUnit(false);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -137,7 +189,7 @@ export default function QuickCreateModal({
     try {
       let doc = null;
       if (isPartyOrLedger) {
-        doc = await apiRequest('/finance/ledgers', 'POST', {
+        doc = await request('/finance/ledgers', 'POST', {
           name: form.name.trim(),
           groupId: form.groupId,
           openingBalance: Number(form.openingBalance || 0),
@@ -151,7 +203,7 @@ export default function QuickCreateModal({
           gstRegistrationType: form.gstin ? 'Regular' : 'Unregistered',
         });
       } else if (entityType === 'customer') {
-        doc = await apiRequest('/customers', 'POST', {
+        doc = await request('/customers', 'POST', {
           name: form.name.trim(),
           customerCode: (form.code || makeCode(form.name, 'CUST')).trim(),
           email: (form.email || '').trim(),
@@ -161,7 +213,7 @@ export default function QuickCreateModal({
           address: (form.address || '').trim(),
         });
       } else if (entityType === 'supplier') {
-        doc = await apiRequest('/suppliers', 'POST', {
+        doc = await request('/suppliers', 'POST', {
           name: form.name.trim(),
           email: (form.email || '').trim(),
           phone: (form.phone || '').trim(),
@@ -170,7 +222,7 @@ export default function QuickCreateModal({
           address: (form.address || '').trim(),
         });
       } else if (entityType === 'product') {
-        doc = await apiRequest('/products', 'POST', {
+        doc = await request('/products', 'POST', {
           name: form.name.trim(),
           sku: (form.code || makeCode(form.name, 'SKU')).trim().toUpperCase(),
           category: form.category || 'manufactured',
@@ -179,24 +231,24 @@ export default function QuickCreateModal({
           description: (form.description || '').trim(),
         });
       } else if (entityType === 'warehouse') {
-        doc = await apiRequest('/warehouses', 'POST', {
+        doc = await request('/warehouses', 'POST', {
           name: form.name.trim(),
           code: (form.code || makeCode(form.name, 'WH')).trim().toUpperCase(),
           location: (form.location || '').trim(),
         });
       } else if (entityType === 'machine') {
-        doc = await apiRequest('/machines', 'POST', {
+        doc = await request('/machines', 'POST', {
           name: form.name.trim(),
           code: (form.code || makeCode(form.name, 'MCH')).trim(),
           location: (form.location || '').trim(),
         });
       } else if (entityType === 'operator') {
-        doc = await apiRequest('/operators', 'POST', {
+        doc = await request('/operators', 'POST', {
           name: form.name.trim(),
           employeeCode: (form.code || makeCode(form.name, 'OP')).trim(),
         });
       } else if (entityType === 'tool') {
-        doc = await apiRequest('/toolitems', 'POST', {
+        doc = await request('/toolitems', 'POST', {
           code: (form.code || makeCode(form.name, 'TL')).trim(),
           name: form.name.trim(),
           category: form.category || 'insert',
@@ -206,7 +258,7 @@ export default function QuickCreateModal({
           reorderPoint: Number(form.reorderPoint || 5),
         });
       } else if (entityType === 'employee') {
-        doc = await apiRequest('/hr/employees', 'POST', {
+        doc = await request('/hr/employees', 'POST', {
           employeeCode: (form.code || makeCode(form.name, 'EMP')).trim(),
           name: form.name.trim(),
           department: form.department || 'Production',
@@ -377,25 +429,37 @@ export default function QuickCreateModal({
               </label>
               <label>
                 Item Category
-                <select value={form.category || 'manufactured'} onChange={(e) => set('category', e.target.value)}>
-                  <option value="manufactured">In-house manufactured product</option>
-                  <option value="customer_owned">Customer-supplied material</option>
-                  <option value="raw_material">Raw material</option>
-                  <option value="machine_spare">Machine spare</option>
-                  <option value="consumable">Consumable</option>
-                  <option value="stationery">Office stationery</option>
-                  <option value="miscellaneous">Miscellaneous</option>
-                  <option value="unclassified">Unclassified</option>
-                </select>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select style={{ flex: 1 }} value={form.category || 'manufactured'} onChange={(e) => set('category', e.target.value)}>
+                    {Object.entries(getCategoryMap(customComp)).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="small" onClick={() => setAddingCat((v) => !v)} title="Create new item category">+ New</button>
+                </div>
+                {addingCat && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <input value={newCatLabel} onChange={(e) => setNewCatLabel(e.target.value)} placeholder="e.g. Forgings / Fasteners" />
+                    <button type="button" className="small" disabled={busy || !newCatLabel.trim()} onClick={saveNewCategory}>Add</button>
+                  </div>
+                )}
               </label>
               <label>
                 Stock Unit
-                <select value={form.unit || 'pcs'} onChange={(e) => set('unit', e.target.value)}>
-                  <option value="pcs">pcs</option>
-                  <option value="kg">kg</option>
-                  <option value="box">box</option>
-                  <option value="meter">meter</option>
-                </select>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select style={{ flex: 1 }} value={form.unit || 'pcs'} onChange={(e) => set('unit', e.target.value)}>
+                    {getStockUnits(customComp, [form.unit]).map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="small" onClick={() => setAddingUnit((v) => !v)} title="Create new stock unit">+ New</button>
+                </div>
+                {addingUnit && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <input value={newUnitName} onChange={(e) => setNewUnitName(e.target.value)} placeholder="e.g. sheet, coil, pair" />
+                    <button type="button" className="small" disabled={busy || !newUnitName.trim()} onClick={saveNewUnit}>Add</button>
+                  </div>
+                )}
               </label>
               <label>
                 Reorder Point

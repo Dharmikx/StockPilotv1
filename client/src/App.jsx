@@ -17,6 +17,7 @@ import StockPilotMark from './components/intro/StockPilotMark.tsx';
 import './style.css';
 import { apiRequest as request } from './lib/api.js';
 import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } from './config/navigation.js';
+import { getCategoryMap, getCategoryLabel, getStockUnits } from './lib/catalogOptions.js';
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import ExportBar from './components/ExportBar.jsx';
@@ -38,6 +39,7 @@ const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
 const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.jsx'));
 const LandingPage = React.lazy(() => import('./pages/LandingPage.jsx'));
+const DemoGuidePage = React.lazy(() => import('./pages/DemoGuidePage.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -124,6 +126,16 @@ export default function App() {
   const [inbox, setInbox] = useState([]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [popup, setPopup] = useState(null);
+  const [isDemo, setIsDemo] = useState(() => new URLSearchParams(window.location.search).has('demo'));
+  const [demoReq, setDemoReq] = useState(null);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+  const [prodCat, setProdCat] = useState('manufactured');
+  const [addingUnit, setAddingUnit] = useState(false);
+  const [newUnitInput, setNewUnitInput] = useState('');
+  const [prodUnit, setProdUnit] = useState('pcs');
+
+  const activeRequest = isDemo && demoReq ? demoReq : request;
 
   useEffect(() => {
     const onKey = (e) => {
@@ -139,7 +151,7 @@ export default function App() {
   const refreshInbox = async (showPopup = false) => {
     if (!user && !showPopup) return;
     try {
-      const result = await request('/notifications');
+      const result = await activeRequest('/notifications');
       setInbox(result.items || []);
       if (showPopup) {
         const unseen = (result.items || []).filter((x) => !x.readAt);
@@ -155,7 +167,7 @@ export default function App() {
     const list = force ? eps : eps.filter((ep) => data[ep] === undefined);
     if (!list.length) return;
     const results = await Promise.all(
-      list.map((ep) => request('/' + ep).then((v) => [ep, v]).catch(() => [ep, { items: [] }])),
+      list.map((ep) => activeRequest('/' + ep).then((v) => [ep, v]).catch(() => [ep, { items: [] }])),
     );
     setData((prev) => ({ ...prev, ...Object.fromEntries(results) }));
   };
@@ -163,12 +175,12 @@ export default function App() {
   const load = async (activeUser = user, targetPage = page) => {
     try {
       if (activeUser?.role === 'worker') {
-        const companyRes = await request('/company').catch(() => ({}));
+        const companyRes = await activeRequest('/company').catch(() => ({}));
         setData((prev) => ({ ...prev, company: companyRes }));
         return;
       }
       const [bootPayload] = await Promise.all([
-        request('/bootstrap?scope=core'),
+        activeRequest('/bootstrap?scope=core'),
         loadPageData(targetPage, true),
       ]);
       setData((prev) => ({ ...prev, ...bootPayload }));
@@ -177,7 +189,57 @@ export default function App() {
     }
   };
 
+  async function enterDemo(startPage = 'Demo Guide') {
+    setLoading(true);
+    setError('');
+    try {
+      const { createDemoRequest } = await import('./demo/demoRouter.js');
+      const dReq = createDemoRequest((msg) => setError(msg));
+      setDemoReq(() => dReq);
+      setIsDemo(true);
+      const [me, bootPayload, n, dashErp] = await Promise.all([
+        dReq('/auth/me'),
+        dReq('/bootstrap?scope=core'),
+        dReq('/notifications'),
+        dReq('/dashboard/erp'),
+      ]);
+      setUser({ ...me.user, isDemo: true });
+      setData({ ...bootPayload, 'dashboard/erp': dashErp });
+      setInbox(n.items || []);
+      setPopup(null);
+      setPage(startPage);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('demo', '1');
+        window.history.replaceState({ spNav: true, page: startPage, financeTab: 'gateway', hrTab: 'overview' }, '', url.toString());
+      } catch {}
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function exitDemo(nextAuthMode = null) {
+    setIsDemo(false);
+    setDemoReq(null);
+    setUser(null);
+    setData({});
+    setInbox([]);
+    setPopup(null);
+    setError('');
+    setPage('Dashboard');
+    try {
+      const target = nextAuthMode ? '/?auth=1' : '/';
+      window.history.replaceState({}, '', target);
+    } catch {}
+    if (nextAuthMode) setMode(nextAuthMode);
+  }
+
   useEffect(() => {
+    if (isDemo) {
+      enterDemo('Demo Guide');
+      return;
+    }
+
     try {
       const snap = sessionStorage.getItem('sp_core_snap');
       if (snap) {
@@ -234,15 +296,24 @@ export default function App() {
         }));
       }
     };
+    const onCompanyUpdated = (ev) => {
+      if (ev.detail) {
+        setData((prev) => ({ ...prev, company: { company: ev.detail } }));
+      }
+    };
     window.addEventListener('sp-entity-created', onEntityCreated);
-    return () => window.removeEventListener('sp-entity-created', onEntityCreated);
+    window.addEventListener('sp-company-updated', onCompanyUpdated);
+    return () => {
+      window.removeEventListener('sp-entity-created', onEntityCreated);
+      window.removeEventListener('sp-company-updated', onCompanyUpdated);
+    };
   }, [user]);
 
   async function submit(path, body, method = 'POST') {
     setBusy(true);
     setError('');
     try {
-      const res = await request(path, method, body);
+      const res = await activeRequest(path, method, body);
       // Instant zero-reload local state patch when a single document is created
       const rootKey = path.replace(/^\//, '').split('/')[0];
       const created = res?.purchaseOrder || (res?._id ? res : null);
@@ -315,7 +386,7 @@ export default function App() {
   useEffect(() => {
     if (!user || user.role === 'worker') return;
     if (page === 'Dashboard' && ['owner', 'admin', 'store_manager', 'store_supervisor', 'store_user'].includes(user.role)) {
-      request('/dashboard').then((res) => setData((prev) => ({ ...prev, dashboard: res }))).catch(() => {});
+      activeRequest('/dashboard').then((res) => setData((prev) => ({ ...prev, dashboard: res }))).catch(() => {});
     }
     void loadPageData(page, false);
   }, [user, page]);
@@ -395,6 +466,7 @@ export default function App() {
           setError={setError}
           notice={notice}
           setNotice={setNotice}
+          onEnterDemo={() => enterDemo('Demo Guide')}
         />
       </Suspense>
     );
@@ -443,7 +515,7 @@ export default function App() {
   const unread = inbox.filter((n) => !n.readAt).length;
   async function markRead(n) {
     try {
-      await request('/notifications/' + n._id + '/read', 'PATCH');
+      await activeRequest('/notifications/' + n._id + '/read', 'PATCH');
       setInbox((old) => old.map((x) => (x._id === n._id ? { ...x, readAt: new Date().toISOString() } : x)));
       setPopup(null);
     } catch (e) {
@@ -467,8 +539,46 @@ export default function App() {
     e.preventDefault();
     const form = e.currentTarget;
     const raw = Object.fromEntries(new FormData(form));
-    if (page === 'Products') raw.reorderPoint = Number(raw.reorderPoint ?? 10);
+    if (page === 'Products') {
+      raw.reorderPoint = Number(raw.reorderPoint ?? 10);
+      raw.category = prodCat || raw.category || 'manufactured';
+      raw.unit = prodUnit || raw.unit || 'pcs';
+    }
     if (await submit('/' + page.toLowerCase(), raw)) form.reset();
+  }
+
+  async function addCustomCategory() {
+    if (!newCatInput.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await activeRequest('/company/categories', 'POST', { label: newCatInput.trim() });
+      if (res?.company) setData((prev) => ({ ...prev, company: { company: res.company } }));
+      if (res?.category?.key) setProdCat(res.category.key);
+      setNewCatInput('');
+      setAddingCat(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addCustomUnit() {
+    if (!newUnitInput.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await activeRequest('/company/units', 'POST', { unit: newUnitInput.trim().toLowerCase() });
+      if (res?.company) setData((prev) => ({ ...prev, company: { company: res.company } }));
+      if (res?.unit) setProdUnit(res.unit);
+      setNewUnitInput('');
+      setAddingUnit(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function adjust(e) {
     e.preventDefault();
@@ -578,8 +688,12 @@ export default function App() {
           </div>
           <button
             type="button"
-            title="Logout"
+            title={isDemo ? 'Exit Demo' : 'Logout'}
             onClick={async () => {
+              if (isDemo) {
+                exitDemo();
+                return;
+              }
               try { await request('/auth/logout', 'POST'); } catch {}
               setUser(null);
               setData({});
@@ -628,7 +742,7 @@ export default function App() {
               className="iconbtn"
               title="Notifications"
               onClick={async () => {
-                const n = await request('/notifications').catch(() => ({ items: inbox }));
+                const n = await activeRequest('/notifications').catch(() => ({ items: inbox }));
                 setInbox(n.items || []);
                 setInboxOpen((v) => !v);
               }}
@@ -643,8 +757,10 @@ export default function App() {
               onClick={async () => {
                 await load();
                 await refreshInbox();
-                const me = await request('/auth/me');
-                setUser(me.user);
+                if (!isDemo) {
+                  const me = await activeRequest('/auth/me');
+                  setUser(me.user);
+                }
               }}
             >
               <RefreshCw size={18} />
@@ -689,13 +805,48 @@ export default function App() {
           </div>
         )}
 
+        {isDemo && (
+          <div
+            className="panel"
+            style={{
+              background: '#fffbeb',
+              borderColor: '#f59e0b',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              padding: '10px 14px',
+            }}
+          >
+            <div style={{ fontSize: 13, color: '#92400e' }}>
+              <strong>LIVE READ-ONLY DEMO</strong> &middot; Exploring <b>Apex Precision Components Pvt. Ltd.</b> (seeded sample data only — edits are disabled and zero real databases are connected).
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="small" onClick={() => openModule({ page: 'Demo Guide' })}>
+                Product Guide
+              </button>
+              <button type="button" className="small" onClick={() => exitDemo('register')}>
+                Create Company
+              </button>
+              <button type="button" className="small" onClick={() => exitDemo()}>
+                Exit Demo
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && <div className="error banner" onClick={() => setError('')}>{error} <span>×</span></div>}
 
         <Suspense fallback={<section className="panel"><div className="skeleton" style={{ height: 280 }} /></section>}>
+        {page === 'Demo Guide' && isDemo && (
+          <DemoGuidePage onNavigate={openModule} onExitDemo={(authMode) => exitDemo(authMode)} />
+        )}
+
         {page === 'Dashboard' && (
           <DashboardHub
             user={user}
-            request={request}
+            request={activeRequest}
             onNavigate={openModule}
             visibleModules={visibleModules}
             pinnedIds={pinnedIds}
@@ -712,7 +863,7 @@ export default function App() {
               setFinanceTab(nextTab);
               pushRoute('Finance & Tally', nextTab, hrTab);
             }}
-            request={request}
+            request={activeRequest}
             products={products}
             featureFlags={featureFlags}
             company={data.company?.company}
@@ -726,14 +877,14 @@ export default function App() {
               setHrTab(nextTab);
               pushRoute('HR & Admin', financeTab, nextTab);
             }}
-            request={request}
+            request={activeRequest}
             featureFlags={featureFlags}
             company={data.company?.company}
           />
         )}
 
         {page === 'AI PDF Import' && (
-          <DocumentImportPage request={request} onNavigate={openModule} />
+          <DocumentImportPage request={activeRequest} onNavigate={openModule} company={data.company?.company} demoMode={isDemo} />
         )}
         </Suspense>
 
@@ -746,8 +897,36 @@ export default function App() {
                 ))}
                 {page === 'Products' && (
                   <>
-                    <label>Item category<SearchSelect request={request} name="category">{Object.entries(itemCategories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</SearchSelect></label>
-                    <label>Stock unit<SearchSelect request={request} name="unit">{['pcs', 'kg', 'box', 'meter'].map((u) => <option key={u}>{u}</option>)}</SearchSelect></label>
+                    <label>
+                      Item category
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select name="category" style={{ flex: 1 }} value={prodCat} onChange={(e) => setProdCat(e.target.value)}>
+                          {Object.entries(getCategoryMap(data.company?.company)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                        <button type="button" className="small" onClick={() => setAddingCat((v) => !v)} title="Create new category">+ New</button>
+                      </div>
+                      {addingCat && (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          <input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="e.g. Castings / Fasteners" />
+                          <button type="button" className="small" disabled={busy || !newCatInput.trim()} onClick={addCustomCategory}>Add</button>
+                        </div>
+                      )}
+                    </label>
+                    <label>
+                      Stock unit
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <select name="unit" style={{ flex: 1 }} value={prodUnit} onChange={(e) => setProdUnit(e.target.value)}>
+                          {getStockUnits(data.company?.company, [prodUnit]).map((u) => <option key={u} value={u}>{u}</option>)}
+                        </select>
+                        <button type="button" className="small" onClick={() => setAddingUnit((v) => !v)} title="Create new unit">+ New</button>
+                      </div>
+                      {addingUnit && (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          <input value={newUnitInput} onChange={(e) => setNewUnitInput(e.target.value)} placeholder="e.g. pair, coil, sheet" />
+                          <button type="button" className="small" disabled={busy || !newUnitInput.trim()} onClick={addCustomUnit}>Add</button>
+                        </div>
+                      )}
+                    </label>
                     <label>Specification / description<input name="description" maxLength={500} /></label>
                   </>
                 )}
@@ -765,7 +944,7 @@ export default function App() {
                   headers={page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']}
                   rows={(data[page.toLowerCase()]?.items || []).map((x) =>
                     page === 'Products'
-                      ? [x.name, x.sku, itemCategories[x.category] || 'Unclassified', x.description || '', x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive']
+                      ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description || '', x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive']
                       : page === 'Warehouses'
                         ? [x.name, x.code, x.location || '']
                         : [x.name, x.email || '', x.phone || ''],
@@ -775,7 +954,7 @@ export default function App() {
               <div className="tablewrap">
                 <table>
                   <thead><tr>{(page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']).map((h) => <th key={h}>{h}</th>)}</tr></thead>
-                  <tbody>{(data[page.toLowerCase()]?.items || []).map((x) => <tr key={x._id}>{(page === 'Products' ? [x.name, x.sku, itemCategories[x.category] || 'Unclassified', x.description, x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive'] : page === 'Warehouses' ? [x.name, x.code, x.location] : [x.name, x.email, x.phone]).map((v, i) => <td key={i}>{v ?? '—'}</td>)}</tr>)}</tbody>
+                  <tbody>{(data[page.toLowerCase()]?.items || []).map((x) => <tr key={x._id}>{(page === 'Products' ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description, x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive'] : page === 'Warehouses' ? [x.name, x.code, x.location] : [x.name, x.email, x.phone]).map((v, i) => <td key={i}>{v ?? '—'}</td>)}</tr>)}</tbody>
                 </table>
               </div>
             </section>
@@ -784,7 +963,7 @@ export default function App() {
 
         {page === 'Inventory' && (
           <>
-            {canEdit && <Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>}
+            {canEdit && <Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>}
             <section className="panel">
               <div className="section-heading">
                 <h3>Stock balances</h3>
@@ -804,7 +983,7 @@ export default function App() {
 
         {page === 'Transfers' && (
           <>
-            {canEdit && <Form title="Transfer between warehouses" onSubmit={transfer}><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect request={request} required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect request={request} required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity" /></label></Form>}
+            {canEdit && <Form title="Transfer between warehouses" onSubmit={transfer}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect request={activeRequest} required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect request={activeRequest} required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity" /></label></Form>}
             <section className="panel"><h3>How transfers work</h3><p className="muted">Both warehouse balances and audit ledger entries are updated in a single database transaction.</p></section>
           </>
         )}
@@ -818,7 +997,7 @@ export default function App() {
 
         {page === 'Purchase Orders' && (
           <>
-            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect request={request} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={request} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={request} required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
+            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect request={activeRequest} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
             <section className="panel">
               <div className="section-heading">
                 <h3>Purchase orders</h3>
@@ -931,7 +1110,7 @@ export default function App() {
                       <td>{ROLE_LABELS[u.requestedRole] || u.requestedRole || '—'}</td>
                       <td>
                         {['owner', 'admin'].includes(user.role) && u.role !== 'owner' ? (
-                          <SearchSelect request={request} defaultValue={u.role} onChange={async (e) => { await submit('/team/' + u._id + '/role', { role: e.target.value }, 'PATCH'); await load(); }}>
+                          <SearchSelect request={activeRequest} defaultValue={u.role} onChange={async (e) => { await submit('/team/' + u._id + '/role', { role: e.target.value }, 'PATCH'); await load(); }}>
                             {['viewer', 'worker', 'admin', 'hr_manager', 'hr_executive', 'finance_manager', 'accountant', 'production_manager', 'production_supervisor', 'production_user', 'quality_manager', 'qc_inspector', 'store_manager', 'store_supervisor', 'store_user'].map((r) => (
                               <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                             ))}
@@ -946,13 +1125,13 @@ export default function App() {
           </section>
         )}
 
-        {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} company={data.company?.company} />}
-        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
-        {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={request} />}
-        {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={request} />}
-        {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={request} busy={busy} setError={setError} company={data.company?.company} />}
-        {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={request} company={data.company?.company} />}
-        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={request} setError={setError} company={data.company?.company} />}
+        {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={activeRequest} setError={setError} company={data.company?.company} />}
+        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} company={data.company?.company} />}
+        {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} />}
+        {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} />}
+        {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={activeRequest} busy={busy} setError={setError} company={data.company?.company} />}
+        {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} company={data.company?.company} />}
+        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={activeRequest} setError={setError} company={data.company?.company} />}
         {page === 'Movements' && (
           <section className="panel">
             <div className="section-heading">
