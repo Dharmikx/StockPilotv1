@@ -1,4 +1,4 @@
-import React, { Component, Suspense, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   ShieldCheck,
@@ -10,34 +10,22 @@ import {
   FileText,
   X,
   CheckCircle2,
-  Database,
+  ClipboardCheck,
+  Boxes,
+  Truck,
+  ShoppingCart,
 } from 'lucide-react';
 import StockPilotMark from '../components/intro/StockPilotMark.tsx';
 import SearchSelect from '../components/SearchSelect.jsx';
 
-// Dynamic-imported ONLY after stockpilot:intro-end / idle so zero Three.js downloads during the intro
-const LazyFactoryScene3D = React.lazy(() => import('../components/FactoryScene3D.jsx'));
-
-class SceneErrorBoundary extends Component {
-  constructor(props) {
-    super(props);
-    this.state = { hasError: false };
-  }
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="lp-3d-fallback" aria-hidden="true">
-          <div className="lp-3d-ring" />
-          <div className="lp-3d-ring lp-3d-ring-inner" />
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
+const HERO_STATIONS = [
+  { id: 'procurement', label: 'PROCUREMENT', sub: 'POs & GRN Inward', icon: ShoppingCart },
+  { id: 'inventory', label: 'INVENTORY', sub: 'Live Stock & Tooling', icon: Boxes },
+  { id: 'production', label: 'PRODUCTION', sub: 'Setup WIP & BOM', icon: Factory },
+  { id: 'quality', label: 'QUALITY', sub: 'Stage QC Gate', icon: ShieldCheck },
+  { id: 'dispatch', label: 'DISPATCH', sub: 'GST Invoices & E-Way', icon: Truck },
+  { id: 'finance_hr', label: 'FINANCE & HR', sub: 'Tally Books & Payroll', icon: Landmark },
+];
 
 const POLICIES = {
   privacy: {
@@ -45,34 +33,38 @@ const POLICIES = {
     updated: 'Effective December 2026',
     sections: [
       {
-        heading: '1. Organization Data Ownership',
-        body: 'All manufacturing masters, supplier/customer ledgers, vouchers, employee attendance/payroll data, and uploaded PDF/invoice files remain strictly owned by your registered Organization tenant.',
+        heading: '1. Your Business Data Stays Strictly Yours',
+        body: 'All manufacturing masters, party ledgers, financial vouchers, employee attendance/payroll records, and uploaded documents belong exclusively to your company. We collect operational information solely to run your workspace and keep it strictly private—we never sell, rent, trade, or share customer data for advertising or external commercial use.',
       },
       {
-        heading: '2. Document Capture Processing',
-        body: 'Uploaded PDFs and bill photos are stored in your organization folder on Cloudinary and processed via server-side Gemini extraction only when initiated by an authorized user. Nothing is posted to accounting or inventory without manual user confirmation.',
+        heading: '2. Document & Invoice Confidentiality',
+        body: 'Purchase bills, sales orders, and engineering documents uploaded by your team are processed only upon authorized user action to prepare review drafts. No financial or stock entry is finalized without explicit confirmation from your staff.',
       },
       {
-        heading: '3. Authentication Cookies',
-        body: 'StockPilot uses strictly necessary HttpOnly JWT session cookies (sp_token) for workspace authentication and does not run third-party advertising trackers.',
+        heading: '3. Essential Session Cookies',
+        body: 'StockPilot uses only strictly necessary session cookies required for authenticated workspace access and does not deploy third-party ad tracking.',
       },
     ],
   },
-  security: {
-    title: 'Data Security & Multi-Tenancy Policy',
-    updated: 'Architecture Baseline v2',
+  compliance: {
+    title: 'Government & Statutory Compliance',
+    updated: 'Applicable Regulatory Standards',
     sections: [
       {
-        heading: '1. Strict Tenant Isolation',
-        body: 'Every MongoDB collection (Products, Stock, Vouchers, Ledgers, Employees, PayrollRuns, DocumentImports, ExtractionLearning) enforces organizationId filtering on both reads and writes derived strictly from your verified JWT session.',
+        heading: '1. GST & Indirect Tax Alignment',
+        body: 'StockPilot supports Goods and Services Tax (CGST, SGST, IGST) tax classification, HSN/SAC product summaries, Credit/Debit Notes, and GSTR-ready tax reporting aligned with Indian GST regulations.',
       },
       {
-        heading: '2. API Key & Credential Protection',
-        body: 'All third-party credentials (GEMINI_API_KEY, CLOUDINARY_API_SECRET, MONGODB_URI, JWT_SECRET, SMTP credentials) reside solely in server environment variables and are never exposed in client bundles or browser responses.',
+        heading: '2. Direct Tax (TDS) & Bookkeeping Standards',
+        body: 'Supports Tax Deducted at Source (TDS) section tracking, double-entry books of account, Trial Balance, Profit & Loss, and non-destructive financial audit trails aligned with standard statutory accounting and audit retention rules.',
       },
       {
-        heading: '3. Injection, CSRF & Integrity Controls',
-        body: 'Express Helmet security headers, strict CORS origin allowlisting, recursive NoSQL query operator sanitization ($ / . stripping), bcrypt password hashing (cost 12), SHA-256 single-use verification tokens, and MongoDB ACID transactions protect financial & inventory integrity.',
+        heading: '3. Labour Welfare, PF, ESI & Payroll Compliance',
+        body: 'Built-in statutory payroll schedules assist employers with Provident Fund (PF), Employees’ State Insurance (ESI), Professional Tax (PT), leave/overtime tracking, and holiday wage compliance under applicable labour regulations.',
+      },
+      {
+        heading: '4. Data Protection & IT Act Principles',
+        body: 'Operated in alignment with applicable Indian Information Technology & Digital Personal Data Protection (DPDP) principles—collecting only necessary operational business data, limiting access by employee role, and safeguarding company records from unauthorized disclosure.',
       },
     ],
   },
@@ -81,26 +73,26 @@ const POLICIES = {
     updated: 'Effective December 2026',
     sections: [
       {
-        heading: '1. Authorized Company Access',
-        body: 'Company owners register an organization and verify ownership email before receiving a six-letter joining code. Employee signups require owner/admin approval before gaining departmental permissions.',
+        heading: '1. Authorized Company Onboarding',
+        body: 'Company owners register their business workspace and verify ownership email before activating their joining code. Employee accounts require owner or administrator approval before accessing departmental modules.',
       },
       {
-        heading: '2. Accounting & Statutory Verification',
-        body: 'StockPilot computes GST slabs, TDS sections, and trial balances automatically from user-verified entries. Authorized finance personnel are responsible for verifying AI-extracted bill fields prior to clicking Verify & Post.',
+        heading: '2. User Verification & Statutory Filing Responsibility',
+        body: 'StockPilot assists your team by calculating GST slabs, TDS amounts, payroll deductions, and draft document fields. Authorized company personnel remain responsible for reviewing and confirming entries prior to posting and filing statutory returns.',
       },
     ],
   },
-  audit: {
-    title: 'Financial & Document Audit Policy',
-    updated: 'Traceability Standard',
+  confidentiality: {
+    title: 'Data Confidentiality & Governance',
+    updated: 'Business Assurance Standard',
     sections: [
       {
-        heading: '1. Non-Destructive Audit Trails',
-        body: 'Double-entry vouchers, stock transfers, tool movements, and verified document imports generate immutable AuditLog and DocumentAuditLog entries linked to actor user IDs.',
+        heading: '1. Private Isolated Workspaces',
+        body: 'Each participating manufacturing business operates inside its own private company workspace. Your operational pricing, supplier lists, BOM formulas, and employee records are never visible to other companies or used to train public models.',
       },
       {
-        heading: '2. Idempotent ERP Posting',
-        body: 'Document confirmation endpoints use atomic posting locks so duplicate requests or accidental double-clicks cannot generate duplicate Tally vouchers, stock movements, or material lots.',
+        heading: '2. Non-Destructive Audit Accountability',
+        body: 'Financial vouchers, inventory dispatches, QC approvals, payroll runs, and confirmed bill imports retain clear approval timestamps and user attribution for internal governance and external chartered accountant reviews.',
       },
     ],
   },
@@ -158,46 +150,13 @@ export default function LandingPage({
   const [authOpen, setAuthOpen] = useState(autoOpenAuth);
   const [policyKey, setPolicyKey] = useState('');
   const [activeFeature, setActiveFeature] = useState('finance');
-  const [mount3D, setMount3D] = useState(false);
+  const [activeStation, setActiveStation] = useState('production');
 
   useEffect(() => {
     if (['verify', 'reset'].includes(mode)) {
       setAuthOpen(true);
     }
   }, [mode]);
-
-  // Never load Three.js while the intro is playing; wait for stockpilot:intro-end or idle callback if already seen
-  useEffect(() => {
-    let idleId = null;
-    const schedule3D = () => {
-      if (typeof window.requestIdleCallback === 'function') {
-        idleId = window.requestIdleCallback(() => setMount3D(true), { timeout: 600 });
-      } else {
-        idleId = window.setTimeout(() => setMount3D(true), 80);
-      }
-    };
-
-    let introAlreadySeen = false;
-    try {
-      introAlreadySeen = !new URLSearchParams(window.location.search).has('intro') && sessionStorage.getItem('sp_intro_seen') === '1';
-    } catch {
-      introAlreadySeen = false;
-    }
-
-    if (introAlreadySeen) {
-      schedule3D();
-    }
-    const onIntroEnd = () => schedule3D();
-    window.addEventListener('stockpilot:intro-end', onIntroEnd, { once: true });
-
-    return () => {
-      window.removeEventListener('stockpilot:intro-end', onIntroEnd);
-      if (idleId !== null) {
-        if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
-        else window.clearTimeout(idleId);
-      }
-    };
-  }, []);
 
   const openAuth = (targetMode = 'login') => {
     setMode(targetMode);
@@ -241,46 +200,143 @@ export default function LandingPage({
             </header>
 
             <div className="lp-hero-stage" id="top">
-              {mount3D ? (
-                <SceneErrorBoundary>
-                  <Suspense
-                    fallback={
-                      <div className="lp-3d-fallback" aria-hidden="true">
-                        <div className="lp-3d-ring" />
-                        <div className="lp-3d-ring lp-3d-ring-inner" />
-                      </div>
-                    }
-                  >
-                    <LazyFactoryScene3D />
-                  </Suspense>
-                </SceneErrorBoundary>
-              ) : (
-                <div className="lp-3d-fallback" aria-hidden="true">
-                  <div className="lp-3d-ring" />
-                  <div className="lp-3d-ring lp-3d-ring-inner" />
-                </div>
-              )}
+              <div className="lp-hero-blueprint" aria-hidden="true" />
 
-              <div className="lp-hero-overlay">
-                <div className="lp-hero-head-row">
-                  <div className="lp-hero-title-col">
-                    <span className="lp-hero-kicker">Where</span>
-                    <h1>FACTORY CONTROL BELONGS</h1>
+              <div className="lp-hero-split">
+                <div className="lp-hero-left">
+                  <div className="lp-hero-badge">
+                    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 1 L14.5 9.5 L23 12 L14.5 14.5 L12 23 L9.5 14.5 L1 12 L9.5 9.5 Z" fill="#35D6F5" />
+                    </svg>
+                    <span>ERP FOR MANUFACTURERS</span>
                   </div>
+
+                  <h1>
+                    Every factory line, <span className="lp-accent-amber">synced in one system.</span>
+                  </h1>
+
                   <p className="lp-hero-sub">
-                    Unify Tally-grade GST accounting, shop-floor production setups, HR payroll, and hybrid PDF capture in one isolated multi-company workspace.
+                    Unify Tally-grade GST accounting, setup-wise shop-floor production, HR &amp; prorated payroll, and verified PDF bill capture inside one private company workspace.
                   </p>
+
+                  <div className="lp-hero-cta-row">
+                    <button type="button" className="lp-amber-cta" onClick={() => openAuth('register')}>
+                      <span>Start Company Workspace</span>
+                      <span className="lp-pill-icon dark">
+                        <ArrowUpRight size={14} />
+                      </span>
+                    </button>
+                    <button type="button" className="lp-ghost-cta" onClick={() => openAuth('employee')}>
+                      Join with Company Code
+                    </button>
+                  </div>
+
+                  <div className="lp-hero-kpis">
+                    <div className="lp-kpi-pill">
+                      <strong>6</strong>
+                      <span>Synced Factory Stages</span>
+                    </div>
+                    <div className="lp-kpi-pill">
+                      <strong>Role RBAC</strong>
+                      <span>Worker to Owner Portals</span>
+                    </div>
+                    <div className="lp-kpi-pill is-cyan">
+                      <strong>Verified</strong>
+                      <span>Human-Confirmed AI Bills</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="lp-hero-mid-row">
-                  <div className="lp-hero-stats" style={{ marginLeft: 'auto' }}>
-                    <div className="lp-stat-card">
-                      <strong>9</strong>
-                      <span>ERP Departments</span>
+                <div className="lp-hero-right">
+                  <div className="lp-schematic-board">
+                    <div className="lp-schematic-topbar">
+                      <span className="lp-board-title">FACTORY SYNC TOPOLOGY</span>
+                      <span className="lp-board-status">
+                        <i /> LIVE INTEGRATED FLOW
+                      </span>
                     </div>
-                    <div className="lp-stat-card">
-                      <strong>ACID</strong>
-                      <span>Tally &amp; Stock Sync</span>
+
+                    <div className="lp-hub-wrap">
+                      <svg className="lp-hub-lines" viewBox="0 0 520 300" fill="none" aria-hidden="true">
+                        {/* Blueprint guide axes */}
+                        <line x1="20" y1="150" x2="500" y2="150" stroke="rgba(185,194,240,0.16)" strokeWidth="1" strokeDasharray="4 4" />
+                        <line x1="260" y1="14" x2="260" y2="286" stroke="rgba(185,194,240,0.16)" strokeWidth="1" strokeDasharray="4 4" />
+                        {/* Outer isometric ring */}
+                        <circle cx="260" cy="150" r="82" stroke="rgba(53,214,245,0.22)" strokeWidth="1" strokeDasharray="5 5" />
+                        {/* Left 3 station conduits -> center hub */}
+                        <path className="lp-conduit" d="M 108 52 L 195 52 L 235 128" stroke="#FF9F1C" strokeWidth="1.5" />
+                        <path className="lp-conduit" d="M 96 150 L 210 150" stroke="#FF9F1C" strokeWidth="1.5" />
+                        <path className="lp-conduit" d="M 108 248 L 195 248 L 235 172" stroke="#35D6F5" strokeWidth="1.5" />
+                        {/* Right 3 station conduits <- center hub */}
+                        <path className="lp-conduit is-cyan" d="M 412 52 L 325 52 L 285 128" stroke="#35D6F5" strokeWidth="1.5" />
+                        <path className="lp-conduit is-cyan" d="M 424 150 L 310 150" stroke="#FF9F1C" strokeWidth="1.5" />
+                        <path className="lp-conduit is-cyan" d="M 412 248 L 325 248 L 285 172" stroke="#35D6F5" strokeWidth="1.5" />
+                      </svg>
+
+                      <div className="lp-hub-grid">
+                        <div className="lp-node-col">
+                          {HERO_STATIONS.slice(0, 3).map((st) => {
+                            const Icon = st.icon;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                className={`lp-station-node ${activeStation === st.id ? 'is-active' : ''}`}
+                                onClick={() => setActiveStation(st.id)}
+                              >
+                                <span className="lp-node-ico"><Icon size={15} /></span>
+                                <span>
+                                  <strong>{st.label}</strong>
+                                  <small>{st.sub}</small>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="lp-center-core">
+                          <div className="lp-core-pulse" aria-hidden="true" />
+                          <div className="lp-core-badge">
+                            <StockPilotMark size={46} strokeWidth={6} />
+                          </div>
+                          <span className="lp-core-name">Stock<span>Pilot</span></span>
+                          <small className="lp-core-tag">ONE SYNCED LEDGER</small>
+                        </div>
+
+                        <div className="lp-node-col">
+                          {HERO_STATIONS.slice(3).map((st) => {
+                            const Icon = st.icon;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                className={`lp-station-node ${activeStation === st.id ? 'is-active' : ''}`}
+                                onClick={() => setActiveStation(st.id)}
+                              >
+                                <span className="lp-node-ico cyan"><Icon size={15} /></span>
+                                <span>
+                                  <strong>{st.label}</strong>
+                                  <small>{st.sub}</small>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lp-schematic-foot">
+                      <span>PROCUREMENT</span>
+                      <span>&rarr;</span>
+                      <span>INVENTORY</span>
+                      <span>&rarr;</span>
+                      <span>PRODUCTION</span>
+                      <span>&rarr;</span>
+                      <span>QUALITY</span>
+                      <span>&rarr;</span>
+                      <span>DISPATCH</span>
+                      <span>&rarr;</span>
+                      <span>FINANCE &amp; HR</span>
                     </div>
                   </div>
                 </div>
@@ -324,7 +380,7 @@ export default function LandingPage({
             <div className="lp-schematic-card">
               <div className="lp-schematic-head">
                 <span className="lp-tag-pill">REAL-TIME PLANT TRACEABILITY</span>
-                <span className="mono" style={{ fontSize: 12, color: '#94a3b8' }}>Organization Isolated</span>
+                <span className="mono" style={{ fontSize: 12, color: '#94a3b8' }}>Private Company Workspace</span>
               </div>
               <div className="lp-flow-steps">
                 <div className="lp-flow-step">
@@ -377,8 +433,8 @@ export default function LandingPage({
                     <strong>Role &amp; Dept RBAC</strong>
                   </div>
                   <div>
-                    <small>Data Store</small>
-                    <strong>MongoDB ACID</strong>
+                    <small>Data Privacy</small>
+                    <strong>Private Company Vault</strong>
                   </div>
                 </div>
                 <button type="button" className="lp-pill-cta" onClick={() => openAuth('login')}>
@@ -421,39 +477,39 @@ export default function LandingPage({
         <section className="lp-section lp-security" id="security">
           <div className="lp-security-box">
             <div>
-              <span className="lp-hero-kicker dark">SECURITY &amp; GOVERNANCE</span>
-              <h2>Engineered for Real-World Multi-Tenant Security</h2>
+              <span className="lp-hero-kicker dark">PRIVACY &amp; STATUTORY COMPLIANCE</span>
+              <h2>Your Factory Data Stays Strictly Confidential</h2>
               <p className="muted">
-                Every control listed below is enforced directly in StockPilot&rsquo;s Express API middleware and MongoDB layer—never relying on client UI hiding alone.
+                StockPilot keeps every company&rsquo;s business data strictly private to that business while supporting standard statutory accounting, GST, TDS, and labour compliance workflows.
               </p>
             </div>
             <div className="lp-sec-grid">
               <div className="lp-sec-item">
-                <ShieldCheck size={18} />
-                <div>
-                  <strong>Strict Tenant &amp; Role RBAC</strong>
-                  <small>Every query enforces verified JWT `organizationId`, role permissions, and company feature flags.</small>
-                </div>
-              </div>
-              <div className="lp-sec-item">
                 <Lock size={18} />
                 <div>
-                  <strong>Cookie Auth &amp; Injection Guards</strong>
-                  <small>HttpOnly SameSite cookies, bcrypt cost-12 hashes, Helmet headers &amp; recursive NoSQL operator sanitization.</small>
+                  <strong>Strict Data Confidentiality</strong>
+                  <small>We collect only the operational data you enter to run your ERP and keep it completely to ourselves—never selling, renting, or sharing company records with third parties.</small>
                 </div>
               </div>
               <div className="lp-sec-item">
-                <Database size={18} />
+                <ShieldCheck size={18} />
                 <div>
-                  <strong>Atomic Posting &amp; Stock Locks</strong>
-                  <small>CAS stock transitions, double-entry validation, and atomic idempotent bill posting locks prevent duplicates.</small>
+                  <strong>Department &amp; Role Access Control</strong>
+                  <small>Each employee sees only what their approved role requires—from operator self-service portals up to finance and owner controls.</small>
                 </div>
               </div>
               <div className="lp-sec-item">
-                <CheckCircle2 size={18} />
+                <Landmark size={18} />
                 <div>
-                  <strong>Server-Side Key Isolation</strong>
-                  <small>Gemini, Cloudinary, MongoDB, JWT &amp; SMTP secrets live strictly on the server—zero secrets in frontend bundles.</small>
+                  <strong>GST, TDS &amp; Accounting Compliance</strong>
+                  <small>Aligned with Indian GST invoicing rules (CGST/SGST/IGST, HSN/SAC), TDS reporting, and double-entry statutory bookkeeping audits.</small>
+                </div>
+              </div>
+              <div className="lp-sec-item">
+                <ClipboardCheck size={18} />
+                <div>
+                  <strong>Labour &amp; Statutory Payroll Readiness</strong>
+                  <small>Supports Provident Fund (PF), ESIC, Professional Tax (PT), attendance &amp; holiday wage rules, and DPDP data-privacy practices.</small>
                 </div>
               </div>
             </div>
@@ -474,8 +530,8 @@ export default function LandingPage({
             <div className="lp-policy-links">
               <button type="button" onClick={() => setPolicyKey('privacy')}>Privacy Policy</button>
               <button type="button" onClick={() => setPolicyKey('terms')}>Terms of Service</button>
-              <button type="button" onClick={() => setPolicyKey('security')}>Security &amp; Multi-Tenancy</button>
-              <button type="button" onClick={() => setPolicyKey('audit')}>Financial Audit Policy</button>
+              <button type="button" onClick={() => setPolicyKey('compliance')}>Government &amp; Statutory Compliance</button>
+              <button type="button" onClick={() => setPolicyKey('confidentiality')}>Data Confidentiality Policy</button>
             </div>
           </div>
           <div className="lp-footer-bottom">
