@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { Component, Suspense, useEffect, useState } from 'react';
 import {
-  Boxes,
   ArrowUpRight,
   ShieldCheck,
   Lock,
@@ -10,12 +9,35 @@ import {
   Wrench,
   FileText,
   X,
-  Play,
   CheckCircle2,
   Database,
 } from 'lucide-react';
-import FactoryScene3D from '../components/FactoryScene3D.jsx';
+import StockPilotMark from '../components/intro/StockPilotMark.tsx';
 import SearchSelect from '../components/SearchSelect.jsx';
+
+// Dynamic-imported ONLY after stockpilot:intro-end / idle so zero Three.js downloads during the intro
+const LazyFactoryScene3D = React.lazy(() => import('../components/FactoryScene3D.jsx'));
+
+class SceneErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="lp-3d-fallback" aria-hidden="true">
+          <div className="lp-3d-ring" />
+          <div className="lp-3d-ring lp-3d-ring-inner" />
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const POLICIES = {
   privacy: {
@@ -136,39 +158,46 @@ export default function LandingPage({
   const [authOpen, setAuthOpen] = useState(autoOpenAuth);
   const [policyKey, setPolicyKey] = useState('');
   const [activeFeature, setActiveFeature] = useState('finance');
-  const [showIntro, setShowIntro] = useState(() => {
-    if (autoOpenAuth) return false;
-    try {
-      return sessionStorage.getItem('sp_intro_seen') !== '1';
-    } catch {
-      return true;
-    }
-  });
-  const [introProgress, setIntroProgress] = useState(0);
+  const [mount3D, setMount3D] = useState(false);
 
   useEffect(() => {
     if (['verify', 'reset'].includes(mode)) {
       setAuthOpen(true);
-      setShowIntro(false);
     }
   }, [mode]);
 
+  // Never load Three.js while the intro is playing; wait for stockpilot:intro-end or idle callback if already seen
   useEffect(() => {
-    if (!showIntro) return undefined;
-    const t0 = performance.now();
-    const timer = setInterval(() => {
-      const pct = Math.min(100, Math.round(((performance.now() - t0) / 5400) * 100));
-      setIntroProgress(pct);
-    }, 60);
-    return () => clearInterval(timer);
-  }, [showIntro]);
+    let idleId = null;
+    const schedule3D = () => {
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(() => setMount3D(true), { timeout: 600 });
+      } else {
+        idleId = window.setTimeout(() => setMount3D(true), 80);
+      }
+    };
 
-  const finishIntro = () => {
+    let introAlreadySeen = false;
     try {
-      sessionStorage.setItem('sp_intro_seen', '1');
-    } catch {}
-    setShowIntro(false);
-  };
+      introAlreadySeen = !new URLSearchParams(window.location.search).has('intro') && sessionStorage.getItem('sp_intro_seen') === '1';
+    } catch {
+      introAlreadySeen = false;
+    }
+
+    if (introAlreadySeen) {
+      schedule3D();
+    }
+    const onIntroEnd = () => schedule3D();
+    window.addEventListener('stockpilot:intro-end', onIntroEnd, { once: true });
+
+    return () => {
+      window.removeEventListener('stockpilot:intro-end', onIntroEnd);
+      if (idleId !== null) {
+        if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+        else window.clearTimeout(idleId);
+      }
+    };
+  }, []);
 
   const openAuth = (targetMode = 'login') => {
     setMode(targetMode);
@@ -182,44 +211,13 @@ export default function LandingPage({
 
   return (
     <div className="lp-root">
-      {/* 5–7s 3D CAD / Manufacturing Intro Sequence */}
-      {showIntro && (
-        <div className="lp-intro-overlay" role="dialog" aria-label="StockPilot 3D Intro">
-          <FactoryScene3D variant="intro" onIntroComplete={finishIntro} />
-          <div className="lp-intro-hud">
-            <div className="lp-intro-top">
-              <div className="lp-brand">
-                <Boxes size={20} />
-                <span>StockPilot ERP</span>
-              </div>
-              <button type="button" className="lp-intro-skip" onClick={finishIntro}>
-                Skip Intro &rarr;
-              </button>
-            </div>
-            <div className="lp-intro-center">
-              <span className="lp-intro-tag">MANUFACTURING &amp; TALLY OPERATIONS ENGINE</span>
-              <h2>Initializing Plant Digital Twin</h2>
-              <p>Syncing Finance, BOM, Shopfloor Setups, QC &amp; Payroll</p>
-            </div>
-            <div className="lp-intro-bottom">
-              <div className="lp-intro-bar">
-                <div className="lp-intro-fill" style={{ width: `${introProgress}%` }} />
-              </div>
-              <span className="mono">{introProgress}%</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Architectural Shell */}
       <div className="lp-shell">
-        {/* HERO SECTION (Rounded atmospheric dark/blue frame + top navbar + 3D stage + right stats + bottom notch CTA) */}
         <section className="lp-hero-wrap">
           <div className="lp-hero-card">
             <header className="lp-nav">
               <a href="#top" className="lp-brand">
-                <Boxes size={22} />
-                <span>StockPilot</span>
+                <StockPilotMark size={26} strokeWidth={7} />
+                <span>Stock<span style={{ color: '#FF9F1C' }}>Pilot</span></span>
               </a>
 
               <nav className="lp-nav-links" aria-label="Primary">
@@ -243,7 +241,25 @@ export default function LandingPage({
             </header>
 
             <div className="lp-hero-stage" id="top">
-              <FactoryScene3D variant="hero" />
+              {mount3D ? (
+                <SceneErrorBoundary>
+                  <Suspense
+                    fallback={
+                      <div className="lp-3d-fallback" aria-hidden="true">
+                        <div className="lp-3d-ring" />
+                        <div className="lp-3d-ring lp-3d-ring-inner" />
+                      </div>
+                    }
+                  >
+                    <LazyFactoryScene3D />
+                  </Suspense>
+                </SceneErrorBoundary>
+              ) : (
+                <div className="lp-3d-fallback" aria-hidden="true">
+                  <div className="lp-3d-ring" />
+                  <div className="lp-3d-ring lp-3d-ring-inner" />
+                </div>
+              )}
 
               <div className="lp-hero-overlay">
                 <div className="lp-hero-head-row">
@@ -257,18 +273,7 @@ export default function LandingPage({
                 </div>
 
                 <div className="lp-hero-mid-row">
-                  <button
-                    type="button"
-                    className="lp-replay-btn"
-                    onClick={() => {
-                      setIntroProgress(0);
-                      setShowIntro(true);
-                    }}
-                  >
-                    <Play size={13} /> Replay 3D Intro
-                  </button>
-
-                  <div className="lp-hero-stats">
+                  <div className="lp-hero-stats" style={{ marginLeft: 'auto' }}>
                     <div className="lp-stat-card">
                       <strong>9</strong>
                       <span>ERP Departments</span>
@@ -282,7 +287,6 @@ export default function LandingPage({
               </div>
             </div>
 
-            {/* Bottom Architectural Cutout Notch */}
             <div className="lp-hero-notch">
               <button type="button" className="lp-notch-cta" onClick={() => openAuth('login')}>
                 <span>Open ERP Workspace</span>
@@ -294,7 +298,6 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* SECTION 2: SPLIT FEATURE STORY (50/50 like "Every Home Begins / vision of better living") */}
         <section className="lp-section lp-story" id="workflow">
           <div className="lp-story-left">
             <h2>
@@ -350,7 +353,6 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* SECTION 3: "Built with Purpose" ASYMMETRIC BENTO GRID */}
         <section className="lp-section" id="modules">
           <div className="lp-bento-header">
             <h2>
@@ -362,7 +364,6 @@ export default function LandingPage({
           </div>
 
           <div className="lp-bento-grid">
-            {/* Large Left Feature Showcase */}
             <div className="lp-bento-feature">
               <div className="lp-bento-feature-top">
                 <span className="lp-tag-pill">{activeBento.tag}</span>
@@ -389,7 +390,6 @@ export default function LandingPage({
               </div>
             </div>
 
-            {/* Right 2x2 Bento Tiles */}
             <div className="lp-bento-tiles">
               {BENTO_FEATURES.slice(1).map((item) => {
                 const Icon = item.icon;
@@ -418,7 +418,6 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* SECTION 4: SECURITY ARCHITECTURE & REAL POLICIES FOOTER */}
         <section className="lp-section lp-security" id="security">
           <div className="lp-security-box">
             <div>
@@ -461,12 +460,11 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* FOOTER + CLICKABLE POLICIES */}
         <footer className="lp-footer" id="policies">
           <div className="lp-footer-top">
             <div>
               <div className="lp-brand dark">
-                <Boxes size={20} />
+                <StockPilotMark size={24} strokeWidth={7} />
                 <span>StockPilot ERP</span>
               </div>
               <p className="muted" style={{ marginTop: 8, maxWidth: 340 }}>
@@ -487,7 +485,6 @@ export default function LandingPage({
         </footer>
       </div>
 
-      {/* AUTHENTICATION MODAL (Login / Create Company / Join Code / Verify / Reset) */}
       {authOpen && (
         <div className="lp-modal-backdrop" onClick={() => !busy && setAuthOpen(false)}>
           <div className="lp-auth-modal" onClick={(e) => e.stopPropagation()}>
@@ -611,7 +608,6 @@ export default function LandingPage({
         </div>
       )}
 
-      {/* POLICY DETAIL MODAL */}
       {currentPolicy && (
         <div className="lp-modal-backdrop" onClick={() => setPolicyKey('')}>
           <div className="lp-auth-modal" onClick={(e) => e.stopPropagation()}>

@@ -1,7 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap');
-
 :root {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #0f172a;
   background: #f1f5f9;
   font-synthesis: none;
@@ -683,7 +681,11 @@ footer { font-size: 11px; color: #64748b; text-align: center; margin: 32px 0 12p
 .lp-3d-canvas.is-hero {
   position: absolute;
   inset: 0;
-  opacity: 0.92;
+  opacity: 0;
+  animation: lpHeroCanvasFade 0.65s ease forwards;
+}
+@keyframes lpHeroCanvasFade {
+  to { opacity: 0.92; }
 }
 
 .lp-intro-hud {

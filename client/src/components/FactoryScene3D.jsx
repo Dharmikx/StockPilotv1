@@ -1,34 +1,69 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 
+function isLowEndDevice() {
+  try {
+    if (typeof window === 'undefined') return true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return true;
+    const cores = navigator.hardwareConcurrency;
+    if (typeof cores === 'number' && cores <= 4) return true;
+    const mem = navigator.deviceMemory;
+    if (typeof mem === 'number' && mem <= 4) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function StaticFactoryFallback() {
+  return (
+    <div className="lp-3d-fallback" aria-hidden="true">
+      <div className="lp-3d-ring" />
+      <div className="lp-3d-ring lp-3d-ring-inner" />
+    </div>
+  );
+}
+
 /**
- * Hardware-accelerated Three.js 3D industrial twin & gear assembly.
- * Supports two modes:
- *  - 'intro': 5.5-second animated CAD assembly + camera sweep
- *  - 'hero' : Interactive pointer-reactive 3D architectural plant centerpiece
+ * Performance-hardened Three.js 3D hero centerpiece:
+ *  - Dynamically imported ONLY after stockpilot:intro-end / idle callback
+ *  - Capped DPR <= 1.5, antialias disabled on mobile, zero post-processing
+ *  - Pauses animation loop when tab hidden or scrolled off-screen (IntersectionObserver)
+ *  - Disposes all geometries, materials, textures, and WebGLRenderer on unmount
+ *  - Static fallback on hardwareConcurrency <= 4, deviceMemory <= 4, or WebGL failure
  */
-export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
+export default function FactoryScene3D() {
   const mountRef = useRef(null);
-  const [webglFailed, setWebglFailed] = useState(false);
+  const [fallbackMode, setFallbackMode] = useState(() => isLowEndDevice());
 
   useEffect(() => {
+    if (fallbackMode) return undefined;
     const container = mountRef.current;
     if (!container) return undefined;
+
+    const isMobile =
+      window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)')?.matches || false;
 
     let renderer;
     let frameId = 0;
     let disposed = false;
+    let isTabVisible = !document.hidden;
+    let isInViewport = true;
 
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
     } catch {
-      setWebglFailed(true);
+      setFallbackMode(true);
       return undefined;
     }
 
     const width = Math.max(container.clientWidth || 640, 300);
     const height = Math.max(container.clientHeight || 420, 260);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.innerHTML = '';
@@ -36,38 +71,22 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(variant === 'intro' ? 6.5 : 0.4, variant === 'intro' ? 4.2 : 2.1, variant === 'intro' ? 9.5 : 6.4);
+    camera.position.set(0.4, 2.0, 6.4);
 
-    // Studio three-point lighting
     const ambient = new THREE.AmbientLight(0xdbeafe, 0.85);
-    scene.add(ambient);
-
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
     keyLight.position.set(5, 8, 6);
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.8);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.6);
     rimLight.position.set(-6, 3, -5);
-    scene.add(rimLight);
-
-    const fillLight = new THREE.PointLight(0x60a5fa, 2.4, 24);
+    const fillLight = new THREE.PointLight(0x60a5fa, 2.2, 24);
     fillLight.position.set(0, -2, 4);
-    scene.add(fillLight);
+    scene.add(ambient, keyLight, rimLight, fillLight);
 
     const root = new THREE.Group();
     scene.add(root);
 
-    // Materials
-    const alloyMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.72,
-      roughness: 0.24,
-    });
-    const slateMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      metalness: 0.55,
-      roughness: 0.35,
-    });
+    const alloyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.72, roughness: 0.24 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.55, roughness: 0.35 });
     const cobaltMat = new THREE.MeshStandardMaterial({
       color: 0x2563eb,
       emissive: 0x0c4a6e,
@@ -89,15 +108,12 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
       opacity: 0.32,
     });
 
-    // Helper: create extruded-style industrial gear ring
     function createGear(radius, teeth, depth, mat) {
       const g = new THREE.Group();
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 32), mat);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 28), mat);
       ring.rotation.x = Math.PI / 2;
-      g.add(ring);
-
-      const bore = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.55, depth * 0.32, 12, 32), slateMat);
-      g.add(bore);
+      const bore = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.55, depth * 0.32, 10, 28), slateMat);
+      g.add(ring, bore);
 
       const toothGeo = new THREE.BoxGeometry(radius * 0.22, radius * 0.32, depth * 0.92);
       for (let i = 0; i < teeth; i += 1) {
@@ -110,10 +126,9 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
       return g;
     }
 
-    // Center Precision Hub (CNC Spindle + Gears)
     const spindleGroup = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 2.2, 24), slateMat);
-    const coreShell = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 1.45, 24), glassMat);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 2.2, 20), slateMat);
+    const coreShell = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 1.45, 20), glassMat);
     const wireCage = new THREE.Mesh(new THREE.IcosahedronGeometry(2.05, 1), wireMat);
     spindleGroup.add(core, coreShell, wireCage);
 
@@ -127,7 +142,6 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
     spindleGroup.add(gearMain, gearUpper, gearLower);
     root.add(spindleGroup);
 
-    // 4 Modular ERP Block Pillars orbiting the industrial core (Production, Store, HR, Tally Finance)
     const moduleBlocks = [];
     const blockOffsets = [
       [-2.35, 0.8, -0.45],
@@ -142,28 +156,24 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
       trim.position.y = 0.28;
       card.add(box, trim);
       card.userData.target = new THREE.Vector3(...pos);
-      card.userData.start = new THREE.Vector3(pos[0] * 2.1, pos[1] * 2.1 + 1.5, pos[2] - 2.5);
-      card.position.copy(variant === 'intro' ? card.userData.start : card.userData.target);
+      card.position.copy(card.userData.target);
       moduleBlocks.push(card);
       root.add(card);
     });
 
-    // Precision Orbital Rings
-    const orbit1 = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.025, 10, 80), alloyMat);
+    const orbit1 = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.025, 8, 64), alloyMat);
     orbit1.rotation.x = Math.PI * 0.38;
-    const orbit2 = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.02, 10, 80), cobaltMat);
+    const orbit2 = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.02, 8, 64), cobaltMat);
     orbit2.rotation.x = -Math.PI * 0.32;
     orbit2.rotation.y = Math.PI * 0.18;
     root.add(orbit1, orbit2);
 
-    // Subtle Isometric Base Grid Plate
-    const grid = new THREE.GridHelper(11, 22, 0x38bdf8, 0x1e3a8a);
+    const grid = new THREE.GridHelper(11, 20, 0x38bdf8, 0x1e3a8a);
     grid.position.y = -2.1;
     grid.material.transparent = true;
     grid.material.opacity = 0.28;
     scene.add(grid);
 
-    // Pointer interactivity for hero stage
     const pointer = { x: 0, y: 0 };
     const onPointerMove = (ev) => {
       const rect = container.getBoundingClientRect();
@@ -171,9 +181,7 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
       pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
     };
-    if (variant === 'hero') {
-      window.addEventListener('pointermove', onPointerMove, { passive: true });
-    }
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
 
     const onResize = () => {
       if (disposed || !container) return;
@@ -187,73 +195,85 @@ export default function FactoryScene3D({ variant = 'hero', onIntroComplete }) {
     ro.observe(container);
 
     const startTime = performance.now();
-    const introDuration = 5400; // 5.4s crisp 3D CAD intro sequence
-    let introDoneSent = false;
+    const tick = (now) => {
+      if (disposed || !isTabVisible || !isInViewport) {
+        frameId = 0;
+        return;
+      }
+      frameId = requestAnimationFrame(tick);
+      const t = (now - startTime) * 0.001;
 
-    const animate = (now) => {
-      if (disposed) return;
-      frameId = requestAnimationFrame(animate);
-      const elapsed = now - startTime;
-      const t = elapsed * 0.001;
+      gearMain.rotation.z = t * 0.5;
+      gearUpper.rotation.z = -t * 0.8;
+      gearLower.rotation.z = t * 0.95;
+      wireCage.rotation.y = t * 0.22;
+      wireCage.rotation.x = Math.sin(t * 0.4) * 0.18;
+      orbit1.rotation.z = t * 0.16;
+      orbit2.rotation.z = -t * 0.12;
 
-      gearMain.rotation.z = t * 0.55;
-      gearUpper.rotation.z = -t * 0.85;
-      gearLower.rotation.z = t * 1.05;
-      wireCage.rotation.y = t * 0.25;
-      wireCage.rotation.x = Math.sin(t * 0.4) * 0.2;
-      orbit1.rotation.z = t * 0.18;
-      orbit2.rotation.z = -t * 0.14;
+      camera.position.x += (pointer.x * 0.65 - camera.position.x) * 0.04;
+      camera.position.y += (1.55 + pointer.y * 0.38 - camera.position.y) * 0.04;
+      camera.lookAt(0, -0.05, 0);
+      root.rotation.y = Math.sin(t * 0.35) * 0.22 + pointer.x * 0.15;
 
-      if (variant === 'intro') {
-        const p = Math.min(1, elapsed / introDuration);
-        const ease = 1 - Math.pow(1 - p, 3);
-        camera.position.lerpVectors(new THREE.Vector3(5.8, 3.8, 9.8), new THREE.Vector3(0.25, 1.35, 6.2), ease);
-        camera.lookAt(0, 0, 0);
-        root.rotation.y = (1 - ease) * Math.PI * 0.9 + Math.sin(t * 0.6) * 0.08;
-        moduleBlocks.forEach((b, i) => {
-          const stagger = Math.max(0, Math.min(1, (p - i * 0.09) / 0.55));
-          const sEase = 1 - Math.pow(1 - stagger, 3);
-          b.position.lerpVectors(b.userData.start, b.userData.target, sEase);
-          b.rotation.y = t * 0.5 + i;
-        });
-
-        if (p >= 1 && !introDoneSent) {
-          introDoneSent = true;
-          onIntroComplete?.();
-        }
-      } else {
-        camera.position.x += (pointer.x * 0.65 - camera.position.x) * 0.04;
-        camera.position.y += (1.55 + pointer.y * 0.38 - camera.position.y) * 0.04;
-        camera.lookAt(0, -0.05, 0);
-        root.rotation.y = Math.sin(t * 0.35) * 0.22 + pointer.x * 0.15;
-        moduleBlocks.forEach((b, i) => {
-          b.position.y = b.userData.target.y + Math.sin(t * 1.4 + i * 1.3) * 0.12;
-          b.rotation.y = Math.sin(t * 0.6 + i) * 0.25;
-        });
+      for (let i = 0; i < moduleBlocks.length; i += 1) {
+        const b = moduleBlocks[i];
+        b.position.y = b.userData.target.y + Math.sin(t * 1.4 + i * 1.3) * 0.12;
+        b.rotation.y = Math.sin(t * 0.6 + i) * 0.22;
       }
 
       renderer.render(scene, camera);
     };
 
-    frameId = requestAnimationFrame(animate);
+    const ensureLoop = () => {
+      if (!disposed && !frameId && isTabVisible && isInViewport) {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isTabVisible = !document.hidden;
+      if (isTabVisible) ensureLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        isInViewport = entries.some((entry) => entry.isIntersecting);
+        if (isInViewport) ensureLoop();
+      },
+      { threshold: 0.05 },
+    );
+    io.observe(container);
+
+    ensureLoop();
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
+      if (frameId) cancelAnimationFrame(frameId);
       ro.disconnect();
-      if (variant === 'hero') window.removeEventListener('pointermove', onPointerMove);
-      renderer?.dispose();
-    };
-  }, [variant, onIntroComplete]);
+      io.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pointermove', onPointerMove);
 
-  if (webglFailed) {
-    return (
-      <div className="lp-3d-fallback">
-        <div className="lp-3d-ring" />
-        <div className="lp-3d-ring lp-3d-ring-inner" />
-      </div>
-    );
+      scene.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            if (m.map) m.map.dispose();
+            m.dispose();
+          });
+        }
+      });
+      renderer.dispose();
+      renderer.domElement?.remove();
+    };
+  }, [fallbackMode]);
+
+  if (fallbackMode) {
+    return <StaticFactoryFallback />;
   }
 
-  return <div ref={mountRef} className={`lp-3d-canvas ${variant === 'intro' ? 'is-intro' : 'is-hero'}`} />;
+  return <div ref={mountRef} className="lp-3d-canvas is-hero" aria-hidden="true" />;
 }
