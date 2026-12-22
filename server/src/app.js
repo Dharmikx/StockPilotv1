@@ -7,6 +7,8 @@ import rateLimit from "express-rate-limit";
 import { isIP } from "node:net";
 
 import api from "./routes/api.js";
+import productionV2Router from "./modules/production-v2/routes.js";
+import { auth } from "./middleware/auth.js";
 import { connectDB } from "./lib/db.js";
 
 const app = express();
@@ -155,15 +157,15 @@ app.use(
 
 // Protect AI/OCR extraction endpoints from abuse and quota exhaustion
 app.use(
-  ["/api/documents/extract", "/api/documents/:id/retry"],
+  ["/api/documents/extract", "/api/documents/:id/retry", "/api/v2/production/ai/extract", "/api/v2/production/ai/ask"],
   rateLimit({
     windowMs: 10 * 60 * 1000,
-    limit: 40,
+    limit: 60,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     handler: (req, res) =>
       res.status(429).json({
-        error: "Document extraction rate limit reached. Please wait a few minutes.",
+        error: "Document / AI rate limit reached. Please wait a few minutes.",
       }),
   }),
 );
@@ -171,18 +173,17 @@ app.use(
 app.get("/", (req, res) => res.json({ status: "ok" }));
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 
-app.use(
-  "/api",
-  async (req, res, next) => {
-    try {
-      await connectDB();
-      next();
-    } catch (error) {
-      next(error);
-    }
-  },
-  api,
-);
+app.use("/api", async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.use("/api/v2/production", auth, productionV2Router);
+app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: "Route not found" }));
 

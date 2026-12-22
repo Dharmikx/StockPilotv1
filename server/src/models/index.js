@@ -13,6 +13,8 @@ const featureFlagsSchema = new Schema(
     productMasterTemplates: { type: Boolean, default: true },
     financeAdvanced: { type: Boolean, default: true },
     hrAdvanced: { type: Boolean, default: true },
+    productionV2: { type: Boolean, default: true },
+    abnormalConsumptionPct: { type: Number, default: 5, min: 0, max: 100 },
   },
   { _id: false },
 );

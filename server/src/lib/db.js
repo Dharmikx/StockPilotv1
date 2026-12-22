@@ -9,8 +9,8 @@ export async function connectDB() {
       .connect(process.env.MONGODB_URI, {
         serverSelectionTimeoutMS: 8000,
         socketTimeoutMS: 25000,
-        maxPoolSize: 100,
-        minPoolSize: 5,
+        maxPoolSize: process.env.VERCEL ? 10 : 50,
+        minPoolSize: process.env.VERCEL ? 0 : 2,
         maxIdleTimeMS: 30000,
         compressors: ['zlib'],
       })

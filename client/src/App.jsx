@@ -40,6 +40,7 @@ const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.jsx'));
 const LandingPage = React.lazy(() => import('./pages/LandingPage.jsx'));
 const DemoGuidePage = React.lazy(() => import('./pages/DemoGuidePage.jsx'));
+const ProductionV2Page = React.lazy(() => import('./features/production-v2/ProductionV2Page.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -886,6 +887,10 @@ export default function App() {
         {page === 'AI PDF Import' && (
           <DocumentImportPage request={activeRequest} onNavigate={openModule} company={data.company?.company} demoMode={isDemo} />
         )}
+
+        {page === 'Production v2' && (
+          <ProductionV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
         </Suspense>
 
         {fields[page] && (
@@ -1035,7 +1040,7 @@ export default function App() {
                     onClick={() =>
                       submit(
                         '/company/features',
-                        { setupOperations: false, jobWork: false, toolroom: false, planningChain: false, productMasterTemplates: false, financeAdvanced: false, hrAdvanced: false },
+                        { setupOperations: false, jobWork: false, toolroom: false, planningChain: false, productMasterTemplates: false, financeAdvanced: false, hrAdvanced: false, productionV2: false },
                         'PATCH',
                       )
                     }
@@ -1049,7 +1054,7 @@ export default function App() {
                     onClick={() =>
                       submit(
                         '/company/features',
-                        { setupOperations: true, jobWork: true, toolroom: true, planningChain: true, productMasterTemplates: true, financeAdvanced: true, hrAdvanced: true },
+                        { setupOperations: true, jobWork: true, toolroom: true, planningChain: true, productMasterTemplates: true, financeAdvanced: true, hrAdvanced: true, productionV2: true },
                         'PATCH',
                       )
                     }

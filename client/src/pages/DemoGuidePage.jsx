@@ -74,15 +74,15 @@ const PLAYBOOK_STEPS = [
   },
   {
     step: '05',
-    title: 'Setup-Wise Production & Shopfloor WIP',
+    title: 'Fast Shopfloor Entry (v2), Delay Risk & Setups',
     badge: 'Shopfloor MES',
-    target: { page: 'Setup Operations' },
+    target: { page: 'Production v2' },
     icon: Factory,
-    summary: 'Track parts piece-by-piece across Turning, VMC Milling, Grinding, and Rework recovery.',
+    summary: 'Mobile-first piece entry, handwritten photo/voice drafts, Red/Yellow delay warnings & BOM shortage alerts.',
     howTo: [
-      'Create Production Batches linked to Sales or Job-Work Orders, Engineering Drawings, and QC-approved Material Lots.',
-      'Record shift production (OK, Reject, Rework) per Setup step and transfer completed pieces to the next machine setup.',
-      'Resolve rework items cleanly back into OK or Scrap without inflating original produced totals.',
+      'Open Fast Shopfloor & Risk (v2) on phone or desktop — remembers last machine & shift with big touch numbers.',
+      'Upload handwritten production sheet photos or speak Hindi/English notes to review AI draft rows safely.',
+      'Track Red/Yellow work order delays (7-day rate), Store-minus-WIP material shortages, and Ask Production in Hindi/EN.',
     ],
   },
   {

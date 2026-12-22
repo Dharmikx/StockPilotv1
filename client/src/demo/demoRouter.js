@@ -69,16 +69,62 @@ const listResp = (items, queryStr) => {
 };
 
 export function createDemoRequest(onWriteBlocked) {
-  return async function demoRequest(path, method = 'GET') {
+  return async function demoRequest(path, method = 'GET', body) {
     const cleanMethod = String(method || 'GET').toUpperCase();
+    const [rawPath, rawQuery] = String(path || '').split('?');
+
+    // Pure read-only AI Q&A endpoint is allowed in Demo Mode against seeded data (ZERO DB calls)
+    if (cleanMethod === 'POST' && rawPath === '/v2/production/ai/ask') {
+      const q = String(body?.question || '').toLowerCase();
+      if (q.includes('delay') || q.includes('late') || q.includes('risk')) {
+        return {
+          ok: true,
+          data: {
+            intent: 'delayed_work_orders',
+            answer: '1 open work order (MWO-2026-031) currently shows a Red Delay Risk due to tight finish date and raw blank shortage.',
+            rows: [{ orderNumber: 'MWO-2026-031', product: 'Precision Drive Flange 42CrMo4', plannedQty: 200, completedGoodQty: 145, risk: 'red', expectedFinish: '2026-12-26', dueDate: '2026-12-24', reasons: 'Slow operation (Setup 2: VMC PCD Drilling); Material short (1 SKU)' }],
+          },
+        };
+      }
+      if (q.includes('reject') || q.includes('scrap') || q.includes('kharab')) {
+        return {
+          ok: true,
+          data: {
+            intent: 'rejection_by_machine',
+            answer: '1 rejection spike detected on CNC-01 (Tool Wear / Finish chatter: 6.2% vs 2.1% 30d avg).',
+            rows: [{ machine: 'Mazak QuickTurn 250 CNC (CNC-01)', goodQty: 162, rejectQty: 11, scrapQty: 3 }],
+          },
+        };
+      }
+      if (q.includes('short') || q.includes('material') || q.includes('stock')) {
+        return {
+          ok: true,
+          data: {
+            intent: 'material_shortages',
+            answer: '1 material shortage detected on MWO-2026-031: 5-Ply Export Corrugated Box (400x300) is short by 2 units against remaining quantity.',
+            rows: [{ workOrder: 'MWO-2026-031', productName: 'EN19 Forged Flange Blank', required: 204, stockAvailable: 220, short: 0 }],
+          },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          intent: 'today_output_by_machine',
+          answer: 'Today: 307 OK pieces recorded across 2 CNC/VMC machines (CNC-01: 162 pcs, VMC-02: 145 pcs).',
+          rows: [
+            { machine: 'Mazak QuickTurn 250 CNC (CNC-01)', goodQty: 162, rejectQty: 2, scrapQty: 1, entries: 1 },
+            { machine: 'Haas VF-2SS 3-Axis VMC (VMC-02)', goodQty: 145, rejectQty: 1, scrapQty: 1, entries: 1 },
+          ],
+        },
+      };
+    }
+
     // Strict Read-Only Sandbox Guarantee: ZERO mutations allowed and ZERO network calls made.
     if (cleanMethod !== 'GET') {
       const msg = 'Read-Only Live Demo: Creating, editing, or deleting records is disabled in demo mode. Create your own free company workspace to save live changes.';
       onWriteBlocked?.(msg);
       throw new Error(msg);
     }
-
-    const [rawPath, rawQuery] = String(path || '').split('?');
     const params = new URLSearchParams(rawQuery || '');
     const q = params.get('q') || '';
 
@@ -349,6 +395,124 @@ export function createDemoRequest(onWriteBlocked) {
     }
     if (rawPath.startsWith('/documents/')) {
       return { document: DEMO_DOCUMENT_IMPORTS[0], jobs: [] };
+    }
+
+    // --- PRODUCTION v2 DEMO ROUTES ---
+    if (rawPath === '/v2/production/context') {
+      return {
+        ok: true,
+        data: {
+          workOrders: [
+            {
+              ...DEMO_WORK_ORDERS[0],
+              productId: DEMO_PRODUCTS[0],
+              operations: [
+                { operationId: '65d000000000000000000881', operationName: 'Setup 1: CNC OD/ID Turning', sequence: 0 },
+                { operationId: '65d000000000000000000882', operationName: 'Setup 2: VMC PCD Drilling', sequence: 1 },
+                { operationId: '65d000000000000000000883', operationName: 'Setup 3: Final CMM / Bore QC', sequence: 2 },
+              ],
+            },
+          ],
+          machines: DEMO_MACHINES,
+          operators: DEMO_OPERATORS,
+          rejectionReasons: [
+            { code: 'none', label: 'No Rejection' },
+            { code: 'dimensional_oversize', label: 'Dimensional — Oversize' },
+            { code: 'surface_finish', label: 'Poor Surface Finish / chatter' },
+            { code: 'tool_breakage', label: 'Tool Wear / Breakage' },
+            { code: 'material_defect', label: 'Raw Material Blowhole / Crack' },
+          ],
+          thresholdPct: 5,
+        },
+      };
+    }
+    if (rawPath === '/v2/production/entries') {
+      const today = new Date().toISOString().slice(0, 10);
+      return {
+        ok: true,
+        nextCursor: null,
+        data: {
+          entries: [
+            { _id: 'pv2-1', workOrderId: DEMO_WORK_ORDERS[0], operationName: 'Setup 2: VMC PCD Drilling', machineId: DEMO_MACHINES[1], date: today, shift: 'Day', goodQty: 145, rejectQty: 1, scrapQty: 1, reasonCode: 'surface_finish', source: 'manual', version: 1 },
+            { _id: 'pv2-2', workOrderId: DEMO_WORK_ORDERS[0], operationName: 'Setup 1: CNC OD/ID Turning', machineId: DEMO_MACHINES[0], date: today, shift: 'Day', goodQty: 162, rejectQty: 2, scrapQty: 1, reasonCode: 'tool_breakage', source: 'photo_ai', version: 1 },
+          ],
+        },
+      };
+    }
+    if (rawPath === '/v2/production/dashboard') {
+      return {
+        ok: true,
+        data: {
+          summary: { red: 1, yellow: 0, green: 0, unknown: 0, totalOpen: 1 },
+          rejectionSpikes: [
+            { kind: 'rejection_spike', severity: 'yellow', message: 'Mazak QuickTurn 250 CNC (Setup 1: Turning) rejection 6.2% vs 2.1% 30d avg' },
+          ],
+          orders: [
+            {
+              workOrderId: DEMO_WORK_ORDERS[0]._id,
+              orderNumber: 'MWO-2026-031',
+              product: DEMO_PRODUCTS[0],
+              plannedQty: 200,
+              totalGoodQty: 145,
+              totalRejectQty: 3,
+              dueDate: new Date(Date.now() + 2 * 86400000).toISOString(),
+              expectedFinish: new Date(Date.now() + 5 * 86400000).toISOString(),
+              risk: 'red',
+              reasons: ['Slow operation (Setup 2: VMC PCD Drilling)', 'Material short (1 SKU)'],
+              flags: [{ message: 'EN19 Forged Flange Blank issued 9.5% above BOM allowance' }],
+              operations: [
+                { operationName: 'Setup 1: CNC OD/ID Turning', goodQty: 162, rejectQty: 2, dailyRate: 54, daysNeeded: 0.7, lastEntryDate: new Date().toISOString().slice(0, 10) },
+                { operationName: 'Setup 2: VMC PCD Drilling', goodQty: 145, rejectQty: 1, dailyRate: 29, daysNeeded: 1.9, lastEntryDate: new Date().toISOString().slice(0, 10) },
+              ],
+            },
+          ],
+        },
+      };
+    }
+    if (rawPath.startsWith('/v2/production/workorders/') && rawPath.endsWith('/material-check')) {
+      return {
+        ok: true,
+        data: {
+          workOrder: DEMO_WORK_ORDERS[0],
+          hasBom: true,
+          shortage: {
+            remainingQty: 55,
+            shortageCount: 1,
+            lines: [
+              { productId: DEMO_PRODUCTS[4]._id, productName: 'EN19 Forged Flange Blank', sku: 'FB-EN19-90', unit: 'nos', bomQtyPerUnit: 1, wastagePercent: 2, required: 56.1, stockAvailable: 220, alreadyIssuedWip: 180, short: 16.1, isShort: true },
+              { productId: DEMO_PRODUCTS[6]._id, productName: 'Anti-Rust VCI Poly Bag 6x8', sku: 'PK-VCI-068', unit: 'pcs', bomQtyPerUnit: 1, wastagePercent: 0, required: 55, stockAvailable: 850, alreadyIssuedWip: 0, short: 0, isShort: false },
+            ],
+          },
+          consumptionAlerts: [{ message: 'EN19 Forged Flange Blank issued 9.5% above BOM expected qty' }],
+        },
+      };
+    }
+    if (rawPath === '/v2/production/ai/drafts') {
+      return {
+        ok: true,
+        data: {
+          drafts: [
+            {
+              _id: 'pv2-draft-1',
+              type: 'photo',
+              extractedRows: [
+                {
+                  rawWorkOrder: 'MWO-2026-031',
+                  workOrderId: DEMO_WORK_ORDERS[0]._id,
+                  operationName: 'Setup 2: VMC PCD Drilling',
+                  rawMachine: 'VMC-02',
+                  machineId: DEMO_MACHINES[1]._id,
+                  goodQty: 48,
+                  rejectQty: 2,
+                  scrapQty: 0,
+                  reasonCode: 'surface_finish',
+                  unclearFields: ['goodQty'],
+                },
+              ],
+            },
+          ],
+        },
+      };
     }
 
     return { items: [], total: 0 };

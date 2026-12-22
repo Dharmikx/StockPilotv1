@@ -50,6 +50,7 @@ export const DOMAIN_GROUPS = [
 
 export const FEATURE_META = [
   { key: 'setupOperations', label: 'Setup-wise Operations & WIP Transfers', desc: 'Multi-setup routing execution, setup rework, and partial transfers between machines.' },
+  { key: 'productionV2', label: 'Production Control v2 (Fast Mobile Entry & Delay Risk)', desc: 'Mobile fast entry, photo/voice AI drafts, 7-day delay risk alerts, BOM shortage & safe Q&A.' },
   { key: 'jobWork', label: 'Customer Job-Work & Custody Ledger', desc: 'Job-work orders, customer-owned material inward/outward challans, and scrap tracking.' },
   { key: 'toolroom', label: 'Toolroom & Regrinding Control', desc: 'Inserts/endmills stock, machine issue/return, and vendor regrind tracking.' },
   { key: 'planningChain', label: 'Requisitions, Indents, Issues & MRP', desc: 'Material requisitions, purchase indents, issue slips, BOMs, work orders, and procurement planning.' },
@@ -275,6 +276,7 @@ export const MODULES = [
 
   // --- PRODUCTION & SHOPFLOOR ---
   { id: 'Work Orders', page: 'Work Orders', featureFlag: 'planningChain', label: 'Work Orders', group: 'Production & Shopfloor', icon: ClipboardList, desc: 'Manufacturing work orders linked to BOM & routing', keywords: 'work order mwo production plan' },
+  { id: 'Production v2', page: 'Production v2', featureFlag: 'productionV2', label: 'Fast Shopfloor & Risk (v2)', group: 'Production & Shopfloor', icon: Factory, desc: 'Fast mobile entry, photo/voice AI drafts, delay warnings & BOM shortage alerts', keywords: 'fast entry mobile photo voice delay risk shortage rejection spike ask production' },
   { id: 'Production Batches', page: 'Production Batches', label: 'Production Batches', group: 'Production & Shopfloor', icon: Boxes, desc: 'Batch planning, drawings, lots & traceability', keywords: 'batch lot traceability' },
   { id: 'Setup Operations', page: 'Setup Operations', featureFlag: 'setupOperations', label: 'Setup Operations', group: 'Production & Shopfloor', icon: GitBranch, desc: 'Setup-wise WIP, rework & partial transfers', keywords: 'setup transfer wip rework operation' },
   { id: 'Production Records', page: 'Production Records', label: 'Production Records', group: 'Production & Shopfloor', icon: History, desc: 'Shift-wise OK, reject & rework logs', keywords: 'daily production log shift output' },
@@ -313,7 +315,7 @@ export const MODULES = [
   { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
-const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
+const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production v2', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
 const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
 const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections'];
 
