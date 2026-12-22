@@ -178,13 +178,16 @@ export default function FinanceV2Page({ request }) {
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <div>
-          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Landmark size={22} color="#059669" /> Finance Automation & Controls v2
-          </h2>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-            PO-GRN-Bill 3-Way Match, Paise-Exact Bank Import, GSTR-2B ITC Reconciler, MSME 45d 43B(h) & Tally XML
-          </p>
+        <div className="sp-v2-head">
+          <div className="sp-icon-badge" style={{ background: '#ecfdf5', color: '#059669' }}>
+            <Landmark size={21} strokeWidth={2.2} />
+          </div>
+          <div>
+            <h2 style={{ margin: 0 }}>Finance Automation &amp; Controls v2</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b' }}>
+              PO-GRN-Bill 3-Way Match, Paise-Exact Bank Import, GSTR-2B ITC Reconciler, MSME 45d 43B(h) &amp; Tally XML
+            </p>
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-sm" onClick={downloadTallyXml}><Download size={14} /> Export Tally XML</button>

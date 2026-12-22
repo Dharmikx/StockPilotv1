@@ -58,3 +58,28 @@ export const OwnerQuestionLog = model(
   ),
 );
 OwnerQuestionLog.schema.index({ organizationId: 1, at: -1 });
+
+export const OrderCostConfigV2 = model(
+  'OrderCostConfigV2',
+  new Schema(
+    {
+      ...org,
+      orderType: { type: String, enum: ['sales', 'jobwork'], required: true },
+      orderId: { type: Schema.Types.ObjectId, required: true },
+      costCentreId: { type: Schema.Types.ObjectId, ref: 'CostCentre', default: null },
+      materialCostOverride: { type: Number, default: null },
+      labourCostOverride: { type: Number, default: null },
+      machineCostOverride: { type: Number, default: null },
+      electricityCost: { type: Number, default: 0, min: 0 },
+      jobWorkCost: { type: Number, default: 0, min: 0 },
+      otherOverheads: { type: Number, default: 0, min: 0 },
+      scrapRecoveryValue: { type: Number, default: 0, min: 0 },
+      packingCost: { type: Number, default: 0, min: 0 },
+      deliveredAt: { type: Date, default: null },
+      customerAckNote: { type: String, trim: true, default: '' },
+      notes: { type: String, trim: true, default: '' },
+    },
+    opts,
+  ),
+);
+OrderCostConfigV2.schema.index({ organizationId: 1, orderType: 1, orderId: 1 }, { unique: true });

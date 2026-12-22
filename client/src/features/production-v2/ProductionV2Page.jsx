@@ -735,11 +735,17 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
               <h3>Voice / Hindi Regional Note</h3>
               <p className="muted">Speak Hindi/English or type e.g. &ldquo;Aaj CNC-01 par Flange 95 good, 3 reject finish problem&rdquo;</p>
               <textarea rows="3" value={voiceText} onChange={(e) => setVoiceText(e.target.value)} placeholder="Speak or type production output..." />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="small" onClick={startHindiVoiceCapture} disabled={listening}>
-                  <Mic size={15} /> {listening ? 'Listening…' : 'Speak (Hindi / EN)'}
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`sp-voice-btn ${listening ? 'listening' : ''}`}
+                  style={{ minHeight: 38, color: '#0f172a', background: listening ? undefined : '#eff6ff', borderColor: listening ? undefined : '#93c5fd' }}
+                  onClick={startHindiVoiceCapture}
+                  disabled={listening}
+                >
+                  <Mic size={16} strokeWidth={2.3} color={listening ? '#fff' : '#2563eb'} /> {listening ? 'Listening…' : 'Speak (Hindi / EN)'}
                 </button>
-                <button type="button" className="primary" disabled={busy} onClick={() => extractAI('voice')}>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => extractAI('voice')}>
                   <Send size={15} /> Parse Voice Draft
                 </button>
               </div>
@@ -829,8 +835,8 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
               placeholder="e.g. Aaj machine CNC-01 ka output kitna hai?"
               onKeyDown={(e) => e.key === 'Enter' && runAsk()}
             />
-            <button type="button" className="primary" disabled={busy} onClick={() => runAsk()}>
-              <Activity size={15} /> Ask
+            <button type="button" className="sp-ask-submit" style={{ minHeight: 40 }} disabled={busy} onClick={() => runAsk()}>
+              <Sparkles size={15} /> Ask AI
             </button>
           </div>
 

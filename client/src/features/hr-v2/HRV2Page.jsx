@@ -126,13 +126,16 @@ export default function HRV2Page({ request }) {
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <div>
-          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Users size={22} color="#2563eb" /> HR & Workforce Control v2
-          </h2>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-            Attendance anomaly scan, Pre-Payroll &gt;30% swing checker, Operator L1-L4 skill matrix &amp; Privacy-Safe AI Notice Drafter
-          </p>
+        <div className="sp-v2-head">
+          <div className="sp-icon-badge" style={{ background: '#eff6ff', color: '#2563eb' }}>
+            <Users size={21} strokeWidth={2.2} />
+          </div>
+          <div>
+            <h2 style={{ margin: 0 }}>HR &amp; Workforce Control v2</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b' }}>
+              Attendance anomaly scan, Pre-Payroll &gt;30% swing checker, Operator L1-L4 skill matrix &amp; Privacy-Safe AI Notice Drafter
+            </p>
+          </div>
         </div>
         <button className="btn btn-sm" onClick={loadAll} disabled={busy}><RefreshCw size={14} /> Refresh</button>
       </div>

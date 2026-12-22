@@ -132,13 +132,16 @@ export default function MaintenanceV2Page({ request }) {
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <div>
-          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Wrench size={22} color="#ea580c" /> Machine Maintenance v2
-          </h2>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-            1-minute breakdown reporting, Preventive Maintenance checklists, MTTR &amp; MTBF tracking
-          </p>
+        <div className="sp-v2-head">
+          <div className="sp-icon-badge" style={{ background: '#fff7ed', color: '#ea580c' }}>
+            <Wrench size={21} strokeWidth={2.2} />
+          </div>
+          <div>
+            <h2 style={{ margin: 0 }}>Machine Maintenance v2</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b' }}>
+              1-minute breakdown reporting, Preventive Maintenance checklists, MTTR &amp; MTBF tracking
+            </p>
+          </div>
         </div>
         <button className="btn btn-sm" onClick={loadAll} disabled={busy}><RefreshCw size={14} /> Refresh</button>
       </div>

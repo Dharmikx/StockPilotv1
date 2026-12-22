@@ -31,6 +31,7 @@ export const ProductionEntryV2 = model(
       operatorId: { type: Schema.Types.ObjectId, ref: 'Operator', default: null },
       date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
       shift: { type: String, trim: true, required: true, default: 'Day' },
+      hoursWorked: { type: Number, default: 0, min: 0 },
       goodQty: { type: Number, required: true, min: 0 },
       rejectQty: { type: Number, default: 0, min: 0 },
       scrapQty: { type: Number, default: 0, min: 0 },

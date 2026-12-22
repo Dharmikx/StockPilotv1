@@ -576,6 +576,179 @@ export function createDemoRequest(onWriteBlocked) {
     if (rawPath === '/v2/hr/skills') return { ok: true, data: [{ _id: 'hs-1', employeeId: { name: 'Ramesh Patel' }, operationName: 'Setup 1: CNC OD/ID Turning', level: 'L4_trainer' }] };
     if (rawPath === '/v2/hr/roster') return { ok: true, data: [{ _id: 'hr-1', date: '2026-12-22', employeeId: { name: 'Ramesh Patel' }, shiftId: { name: 'Day Shift' } }] };
 
+    if (rawPath === '/v2/owner/orders') {
+      return {
+        ok: true,
+        data: {
+          orders: [
+            { _id: 'demo-pmi-wf1', orderType: 'sales', orderNumber: 'SO-2027-0104', customerName: 'PMI Engineering', productName: 'Heavy-Duty Screw Jack 5-Ton', sku: 'SJ-5T-100', unit: 'nos', quantity: 100, unitPrice: 3200, totalAmount: 320000, status: 'completed' },
+            { _id: 'demo-pmi-wf2', orderType: 'jobwork', orderNumber: 'JW-2027-0104', customerName: 'PMI Engineering (Outsourced HT)', productName: 'Heavy-Duty Screw Jack 5-Ton', sku: 'SJ-5T-100', unit: 'nos', quantity: 100, unitPrice: 3200, totalAmount: 320000, status: 'completed' },
+          ],
+        },
+      };
+    }
+    if (rawPath === '/v2/owner/orders/sales/demo-pmi-wf1/trace360') {
+      return {
+        ok: true,
+        data: {
+          order: { _id: 'demo-pmi-wf1', orderType: 'sales', orderNumber: 'SO-2027-0104', customer: { name: 'PMI Engineering', gstin: '24AABCP1234M1Z5' }, product: { name: 'Heavy-Duty Screw Jack 5-Ton', sku: 'SJ-5T-100', unit: 'nos' }, quantity: 100, unitPrice: 3200, revenue: 320000, status: 'completed' },
+          productionSummary: {
+            plannedQty: 100,
+            completedGood: 100,
+            totalRejected: 3,
+            pendingQty: 0,
+            dailyEntries: [
+              { _id: 'de1', date: '2027-01-02', machineId: { name: 'Automatic Bandsaw (M-SAW-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 10: Bar Cutting', hoursWorked: 8, goodQty: 102, rejectQty: 0, notes: '21.6 kg bar-end retained reusable' },
+              { _id: 'de2', date: '2027-01-03', machineId: { name: 'Mazak CNC Lathe (M-CNC-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 20: Turning & ACME Thread', hoursWorked: 12, goodQty: 43, rejectQty: 2, notes: '1 setup trial + 1 insert wear reject' },
+              { _id: 'de3', date: '2027-01-04', machineId: { name: 'Haas VMC-02 (M-VMC-02)' }, operatorId: { name: 'Suresh Verma' }, operationName: 'Op 30: Housing Bore & Drill', hoursWorked: 16, goodQty: 69, rejectQty: 1, notes: 'Chatter reject reworked later' },
+              { _id: 'de4', date: '2027-01-05', machineId: { name: 'Mazak CNC Lathe (M-CNC-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 20: Turning & ACME Thread', hoursWorked: 5, goodQty: 15, rejectQty: 0, notes: 'Coolant seal burst -> 180 min breakdown BD-104' },
+              { _id: 'de5', date: '2027-01-06', machineId: { name: 'Mazak CNC Lathe (M-CNC-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 20: Recovery + 2h OT', hoursWorked: 9, goodQty: 42, rejectQty: 0, notes: 'Op 20 completed all 100 screws' },
+              { _id: 'de6', date: '2027-01-07', machineId: { name: 'Induction HT (M-HT-01)' }, operatorId: { name: 'Mahesh Joshi' }, operationName: 'Op 40: In-House Hardening', hoursWorked: 12, goodQty: 100, rejectQty: 0, notes: '52-54 HRC achieved' },
+              { _id: 'de7', date: '2027-01-08', machineId: { name: 'Hydraulic Assembly (M-ASSY-01)' }, operatorId: { name: 'Mahesh Joshi' }, operationName: 'Op 50: Assembly & Paint', hoursWorked: 24, goodQty: 100, rejectQty: 0, notes: 'All 100 jacks ready for PDI' },
+            ],
+          },
+          materialsAndWastage: {
+            bomRevision: 'R1',
+            bomMaterials: [
+              { name: 'EN19 Alloy Steel Bar Ø50mm', sku: 'RM-EN19-50', role: 'raw_material', wastagePercent: 5, plannedWithWastageQty: 450, unit: 'kg', unitCost: 140, estimatedCost: 63000 },
+              { name: 'SG400 Cast Iron Housing', sku: 'RM-CI-HSG', role: 'raw_material', wastagePercent: 2, plannedWithWastageQty: 103, unit: 'pcs', unitCost: 420, estimatedCost: 43260 },
+              { name: 'Thrust Ball Bearing 51108', sku: 'SUB-BRG-51108', role: 'sub_component', wastagePercent: 0, plannedWithWastageQty: 100, unit: 'pcs', unitCost: 185, estimatedCost: 18500 },
+              { name: 'Bronze ACME Lift Nut', sku: 'SUB-BRZ-NUT', role: 'sub_component', wastagePercent: 1, plannedWithWastageQty: 101, unit: 'pcs', unitCost: 260, estimatedCost: 26260 },
+              { name: 'CNMG & ACME Carbide Inserts + Packing', sku: 'PK-TL-SET', role: 'packing_material', wastagePercent: 0, plannedWithWastageQty: 100, unit: 'set', unitCost: 132.5, estimatedCost: 13250 },
+            ],
+          },
+          machinesAndDowntime: {
+            totalDowntimeMinutes: 180,
+            machineBreakdown: [
+              { name: 'Automatic Bandsaw', code: 'M-SAW-01', hours: 8, goodQty: 102, rejectQty: 0, operatingCost: 2000 },
+              { name: 'Mazak CNC Lathe', code: 'M-CNC-01', hours: 32, goodQty: 100, rejectQty: 2, operatingCost: 20800 },
+              { name: 'Haas VMC-02', code: 'M-VMC-02', hours: 28, goodQty: 101, rejectQty: 1, operatingCost: 19600 },
+              { name: 'In-House Induction HT', code: 'M-HT-01', hours: 12, goodQty: 100, rejectQty: 0, operatingCost: 6600 },
+              { name: 'Hydraulic Assembly Press', code: 'M-ASSY-01', hours: 24, goodQty: 100, rejectQty: 0, operatingCost: 4800 },
+            ],
+            breakdowns: [{ ticketNo: 'BD-104', description: 'M-CNC-01 Coolant pump mechanical seal failure', downtimeMinutes: 180 }],
+          },
+          manpower: [
+            { name: 'Ramesh Patel', employeeCode: 'OP-101', hours: 36, goodQty: 202, labourCost: 4800 },
+            { name: 'Suresh Verma', employeeCode: 'OP-104', hours: 28, goodQty: 101, labourCost: 3150 },
+            { name: 'Mahesh Joshi', employeeCode: 'OP-109', hours: 24, goodQty: 100, labourCost: 2100 },
+            { name: 'QC & Shopfloor Supervision', employeeCode: 'SUP-QC', hours: 8, goodQty: 100, labourCost: 2450 },
+          ],
+          qualityControl: {
+            inspectionsV2: [
+              { stage: 'incoming', lotNo: 'LOT-EN19-01', inspectedQty: 105, rejectedQty: 2, result: 'accept' },
+              { stage: 'in_process', lotNo: 'BATCH-PMI-0104', inspectedQty: 100, rejectedQty: 1, result: 'accept' },
+              { stage: 'final', lotNo: 'PDI-PMI-0104', inspectedQty: 100, rejectedQty: 0, result: 'accept' },
+            ],
+            ncrs: [{ ncrNo: 'NCR-2027-019', defectCode: 'CASTING_POROSITY', qty: 2, disposition: 'return_to_supplier' }],
+          },
+          jobWork: { isJobWork: false, movements: [] },
+          dispatchAndDelivery: {
+            dispatches: [{ dispatchNumber: 'DSP-2027-0104', quantity: 100, dispatchedAt: '2027-01-09' }],
+            customerAckNote: 'Delivered Day 10 via LR-9041 — Signed by PMI Stores',
+          },
+          costing: {
+            orderQty: 100,
+            revenue: 320000,
+            materialGrossCost: 164270,
+            scrapRecoveryValue: 980,
+            netMaterialCost: 163290,
+            labourCost: 12500,
+            machineOperatingCost: 53800,
+            electricityCost: 0,
+            jobWorkCost: 0,
+            breakdownSpareCost: 1450,
+            packingCost: 0,
+            otherOverheads: 6000,
+            totalCost: 237040,
+            costPerUnit: 2370.4,
+            netProfit: 82960,
+            marginPct: 25.93,
+          },
+        },
+      };
+    }
+    if (rawPath === '/v2/owner/orders/jobwork/demo-pmi-wf2/trace360') {
+      return {
+        ok: true,
+        data: {
+          order: { _id: 'demo-pmi-wf2', orderType: 'jobwork', orderNumber: 'JW-2027-0104', customer: { name: 'PMI Engineering (Job-Work HT)' }, product: { name: 'Heavy-Duty Screw Jack 5-Ton', sku: 'SJ-5T-100', unit: 'nos' }, quantity: 100, unitPrice: 3200, revenue: 320000, status: 'completed' },
+          productionSummary: {
+            plannedQty: 100,
+            completedGood: 100,
+            totalRejected: 5,
+            pendingQty: 0,
+            dailyEntries: [
+              { _id: 'je1', date: '2027-01-02', machineId: { name: 'Automatic Bandsaw (M-SAW-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 10: Cut 104 Blanks', hoursWorked: 8, goodQty: 104, rejectQty: 0, notes: '2 extra blanks for outsourced HT margin' },
+              { _id: 'je2', date: '2027-01-03', machineId: { name: 'Mazak CNC Lathe (M-CNC-01)' }, operatorId: { name: 'Ramesh Patel' }, operationName: 'Op 20: CNC Turning', hoursWorked: 32, goodQty: 102, rejectQty: 2, notes: '102 machined screws sent to Shakti Heat Treaters' },
+              { _id: 'je3', date: '2027-01-07', machineId: { name: 'Shakti Heat Treaters (Outsourced)' }, operatorId: { name: 'Vendor Job-Work' }, operationName: 'Op 40: Hardening & Zinc', hoursWorked: 0, goodQty: 100, rejectQty: 2, notes: '102 sent -> 100 returned OK, 2 thread burns rejected at IQC' },
+              { _id: 'je4', date: '2027-01-08', machineId: { name: 'Hydraulic Assembly (M-ASSY-01)' }, operatorId: { name: 'Mahesh Joshi' }, operationName: 'Op 50: Assembly & Paint', hoursWorked: 24, goodQty: 100, rejectQty: 0, notes: 'Finished & load-tested' },
+            ],
+          },
+          materialsAndWastage: {
+            bomRevision: 'R1',
+            bomMaterials: [
+              { name: 'EN19 Alloy Steel Bar Ø50mm (104 blanks)', sku: 'RM-EN19-50', role: 'raw_material', wastagePercent: 5, plannedWithWastageQty: 458.8, unit: 'kg', unitCost: 140, estimatedCost: 64232 },
+              { name: 'SG400 Cast Iron Housing', sku: 'RM-CI-HSG', role: 'raw_material', wastagePercent: 2, plannedWithWastageQty: 103, unit: 'pcs', unitCost: 420, estimatedCost: 43260 },
+              { name: 'Bearings, Bronze Nuts, Inserts & Packing', sku: 'SUB-ALL', role: 'sub_component', wastagePercent: 0, plannedWithWastageQty: 100, unit: 'set', unitCost: 580.1, estimatedCost: 58010 },
+            ],
+          },
+          machinesAndDowntime: {
+            totalDowntimeMinutes: 180,
+            machineBreakdown: [
+              { name: 'Automatic Bandsaw', code: 'M-SAW-01', hours: 8, goodQty: 104, rejectQty: 0, operatingCost: 2000 },
+              { name: 'Mazak CNC Lathe', code: 'M-CNC-01', hours: 32, goodQty: 102, rejectQty: 2, operatingCost: 20800 },
+              { name: 'Haas VMC-02', code: 'M-VMC-02', hours: 28, goodQty: 101, rejectQty: 1, operatingCost: 19600 },
+              { name: 'Hydraulic Assembly Press', code: 'M-ASSY-01', hours: 24, goodQty: 100, rejectQty: 0, operatingCost: 4800 },
+            ],
+            breakdowns: [{ ticketNo: 'BD-104', description: 'M-CNC-01 Coolant pump mechanical seal failure', downtimeMinutes: 180 }],
+          },
+          manpower: [
+            { name: 'Ramesh Patel', employeeCode: 'OP-101', hours: 36, goodQty: 206, labourCost: 4800 },
+            { name: 'Suresh Verma', employeeCode: 'OP-104', hours: 28, goodQty: 101, labourCost: 3150 },
+            { name: 'Mahesh Joshi', employeeCode: 'OP-109', hours: 20, goodQty: 100, labourCost: 1750 },
+            { name: 'QC & Supervision', employeeCode: 'SUP-QC', hours: 8, goodQty: 100, labourCost: 2450 },
+          ],
+          qualityControl: {
+            inspectionsV2: [
+              { stage: 'incoming', lotNo: 'JWO-IN-088 (Post-HT)', inspectedQty: 102, rejectedQty: 2, result: 'accept' },
+              { stage: 'final', lotNo: 'PDI-JW-0104', inspectedQty: 100, rejectedQty: 0, result: 'accept' },
+            ],
+            ncrs: [{ ncrNo: 'NCR-2027-022', defectCode: 'OUTSOURCED_ZINC_PEEL', qty: 2, disposition: 'scrap' }],
+          },
+          jobWork: {
+            isJobWork: true,
+            movements: [
+              { direction: 'outward', documentNumber: 'JWO-OUT-088 (Day 5)', quantity: 102, notes: 'Sent 102 machined screws to Shakti Heat Treaters @ ₹110/pc + ₹1,200 freight' },
+              { direction: 'inward', documentNumber: 'JWO-IN-088 (Day 7)', quantity: 102, notes: 'Returned on schedule: 100 OK (52-54 HRC), 2 rejected at IQC' },
+            ],
+          },
+          dispatchAndDelivery: {
+            dispatches: [{ dispatchNumber: 'DSP-JW-0104', quantity: 100, dispatchedAt: '2027-01-09' }],
+            customerAckNote: 'Delivered Day 10 — Signed POD uploaded',
+          },
+          costing: {
+            orderQty: 100,
+            revenue: 320000,
+            materialGrossCost: 165502,
+            scrapRecoveryValue: 980,
+            netMaterialCost: 164522,
+            labourCost: 12150,
+            machineOperatingCost: 47200,
+            electricityCost: 0,
+            jobWorkCost: 12420,
+            breakdownSpareCost: 1450,
+            packingCost: 0,
+            otherOverheads: 6000,
+            totalCost: 243742,
+            costPerUnit: 2437.42,
+            netProfit: 76258,
+            marginPct: 23.83,
+          },
+        },
+      };
+    }
+
     if (rawPath === '/v2/owner/today') {
       return {
         ok: true,

@@ -10,12 +10,13 @@ import {
 } from '../../models/index.js';
 import { permit } from '../../middleware/auth.js';
 import { asyncRoute, bad } from '../../lib/errors.js';
-import { owned } from '../../lib/operations.js';
+import { owned, validId } from '../../lib/operations.js';
 import { WorkOrderProgress, ProductionEntryV2 } from '../production-v2/models.js';
 import { InspectionNCR, GaugeInstrument } from '../quality-v2/models.js';
 import { MachineBreakdown } from '../maintenance-v2/models.js';
 import { DieToolRegister } from '../toolroom-v2/models.js';
-import { OwnerAlertV2, OwnerDailySummary, OwnerQuestionLog } from './models.js';
+import { OrderCostConfigV2, OwnerAlertV2, OwnerDailySummary, OwnerQuestionLog } from './models.js';
+import { buildOrder360Trace, listTrackableOrders } from './order360.service.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
@@ -211,6 +212,48 @@ router.post('/ask', canRead, asyncRoute(async (req, res) => {
   });
 
   return env(res, { intent, answer, summary });
+}));
+
+// Order-360: Complete Order-Level Manufacturing Lifecycle, Traceability & Costing
+router.get('/orders', canRead, asyncRoute(async (req, res) => {
+  const orders = await listTrackableOrders(org(req));
+  return env(res, { orders });
+}));
+
+router.get('/orders/:orderType/:id/trace360', canRead, asyncRoute(async (req, res) => {
+  const { orderType, id } = req.params;
+  if (!['sales', 'jobwork'].includes(orderType) || !validId(id)) bad('Invalid orderType or ID');
+  const report = await buildOrder360Trace(org(req), orderType, id);
+  if (!report) bad('Order not found', 404);
+  return env(res, report);
+}));
+
+router.put('/orders/:orderType/:id/costing', canRead, asyncRoute(async (req, res) => {
+  const { orderType, id } = req.params;
+  if (!['sales', 'jobwork'].includes(orderType) || !validId(id)) bad('Invalid orderType or ID');
+  const d = parse(
+    z.object({
+      materialCostOverride: z.number().min(0).nullable().optional(),
+      labourCostOverride: z.number().min(0).nullable().optional(),
+      machineCostOverride: z.number().min(0).nullable().optional(),
+      electricityCost: z.number().min(0).default(0),
+      jobWorkCost: z.number().min(0).default(0),
+      otherOverheads: z.number().min(0).default(0),
+      scrapRecoveryValue: z.number().min(0).default(0),
+      packingCost: z.number().min(0).default(0),
+      deliveredAt: z.string().nullable().optional(),
+      customerAckNote: z.string().max(240).optional().default(''),
+      notes: z.string().max(400).optional().default(''),
+    }),
+    req.body,
+  );
+  const cfg = await OrderCostConfigV2.findOneAndUpdate(
+    { organizationId: org(req), orderType, orderId: id },
+    { $set: { ...d, organizationId: org(req), orderType, orderId: id } },
+    { upsert: true, new: true },
+  );
+  const report = await buildOrder360Trace(org(req), orderType, id);
+  return env(res, { costConfig: cfg, costing: report?.costing || null });
 }));
 
 export default router;

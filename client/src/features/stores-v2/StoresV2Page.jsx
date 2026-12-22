@@ -122,13 +122,16 @@ export default function StoresV2Page({ request }) {
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <div>
-          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Boxes size={22} color="#0284c7" /> Stores & Warehouse Control v2
-          </h2>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-            Available vs IQC-held stock, ABC & 90/180d Slow/Dead analysis, and Mobile Stock Counts
-          </p>
+        <div className="sp-v2-head">
+          <div className="sp-icon-badge" style={{ background: '#e0f2fe', color: '#0284c7' }}>
+            <Boxes size={21} strokeWidth={2.2} />
+          </div>
+          <div>
+            <h2 style={{ margin: 0 }}>Stores &amp; Warehouse Control v2</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b' }}>
+              Available vs IQC-held stock, ABC &amp; 90/180d Slow/Dead analysis, and Mobile Stock Counts
+            </p>
+          </div>
         </div>
         <button className="btn btn-sm" onClick={loadAll} disabled={busy}><RefreshCw size={14} /> Refresh</button>
       </div>

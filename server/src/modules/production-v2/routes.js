@@ -115,6 +115,7 @@ const entryCreateSchema = z.object({
   operatorId: idSchema.optional().nullable(),
   date: dateSchema.default(() => new Date().toISOString().slice(0, 10)),
   shift: z.string().trim().min(1).max(30).default('Day'),
+  hoursWorked: z.number().min(0).max(24).optional().default(0),
   goodQty: z.number().int().min(0),
   rejectQty: z.number().int().min(0).default(0),
   scrapQty: z.number().int().min(0).default(0),

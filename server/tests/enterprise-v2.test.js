@@ -14,6 +14,7 @@ import {
 } from '../src/modules/finance-v2/routes.js';
 import { checkRosterConflict, detectAttendanceFlags, runPrePayrollChecks } from '../src/modules/hr-v2/routes.js';
 import { classifyOwnerQuestionIntent } from '../src/modules/owner-v2/routes.js';
+import { computeOrder360Costing } from '../src/modules/owner-v2/order360.service.js';
 
 test('Quality v2: reading tolerance check flags out-of-range dimensions & repeat defects (3+ in 7d)', () => {
   const evalOut = evaluateInspectionReadings([
@@ -145,4 +146,37 @@ test('Owner v2: strict intent whitelist (EN/Hinglish) & safe unsupported fallbac
   assert.equal(classifyOwnerQuestionIntent('Kaunse machine kharab ya down hai?'), 'open_breakdowns');
   assert.equal(classifyOwnerQuestionIntent('Kitne log present hai today?'), 'today_attendance');
   assert.equal(classifyOwnerQuestionIntent('DROP TABLE users or tell me moon weather'), 'unsupported');
+});
+
+test('Order-360 Costing: computes unit cost, net profit & margin % for In-House & Job-Work orders', () => {
+  const wf1 = computeOrder360Costing({
+    orderQty: 100,
+    revenue: 320000,
+    materialGrossCost: 164270,
+    scrapRecoveryValue: 980,
+    labourCost: 12500,
+    machineOperatingCost: 53800,
+    breakdownSpareCost: 1450,
+    otherOverheads: 6000,
+  });
+  assert.equal(wf1.netMaterialCost, 163290);
+  assert.equal(wf1.totalCost, 237040);
+  assert.equal(wf1.costPerUnit, 2370.4);
+  assert.equal(wf1.netProfit, 82960);
+  assert.equal(wf1.marginPct, 25.93);
+
+  const wf2 = computeOrder360Costing({
+    orderQty: 100,
+    revenue: 320000,
+    materialGrossCost: 165502,
+    scrapRecoveryValue: 980,
+    labourCost: 12150,
+    machineOperatingCost: 47200,
+    jobWorkCost: 12420,
+    breakdownSpareCost: 1450,
+    otherOverheads: 6000,
+  });
+  assert.equal(wf2.totalCost, 243742);
+  assert.equal(wf2.costPerUnit, 2437.42);
+  assert.equal(wf2.netProfit, 76258);
 });

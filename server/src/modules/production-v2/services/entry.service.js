@@ -139,6 +139,7 @@ export async function createEntry({ organizationId, user, payload }) {
           operatorId: payload.operatorId || null,
           date: payload.date,
           shift: payload.shift,
+          hoursWorked: Number(payload.hoursWorked || 0),
           goodQty: payload.goodQty,
           rejectQty: payload.rejectQty || 0,
           scrapQty: payload.scrapQty || 0,
