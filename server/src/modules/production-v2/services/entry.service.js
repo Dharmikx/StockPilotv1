@@ -3,6 +3,7 @@ import { Machine, ManufacturingWorkOrder, Operator } from '../../../models/index
 import { owned, transaction, validId } from '../../../lib/operations.js';
 import { ProductionEntryV2, ProductionV2Audit, WorkOrderProgress } from '../models.js';
 import { recalculateWorkOrderProgress, resolveOperationsDefinition } from './delay.service.js';
+import { syncToolStrokesForEntry } from '../../toolroom-v2/service.js';
 
 const SUPERVISOR_ROLES = ['owner', 'admin', 'production_manager', 'production_supervisor', 'production_user'];
 
@@ -167,6 +168,17 @@ export async function createEntry({ organizationId, user, payload }) {
       { upsert: true, session },
     );
 
+    await syncToolStrokesForEntry({
+      organizationId,
+      productionEntryId: doc._id,
+      productId: workOrder.productId,
+      operationName,
+      goodQty: payload.goodQty,
+      rejectQty: payload.rejectQty || 0,
+      isDelete: false,
+      session,
+    });
+
     await ProductionV2Audit.create(
       [
         {
@@ -245,6 +257,17 @@ export async function updateEntry({ organizationId, user, id, payload }) {
         { $inc: { totalGoodQty: deltaGood, totalRejectQty: deltaReject, totalScrapQty: deltaScrap } },
         { session },
       );
+      const wo = await ManufacturingWorkOrder.findById(current.workOrderId).select('productId').session(session).lean();
+      await syncToolStrokesForEntry({
+        organizationId,
+        productionEntryId: current._id,
+        productId: wo?.productId,
+        operationName: current.operationName,
+        goodQty: nextGood,
+        rejectQty: nextReject,
+        isDelete: false,
+        session,
+      });
     }
 
     await ProductionV2Audit.create(
@@ -295,6 +318,18 @@ export async function softDeleteEntry({ organizationId, user, id }) {
       },
       { session },
     );
+
+    const wo = await ManufacturingWorkOrder.findById(current.workOrderId).select('productId').session(session).lean();
+    await syncToolStrokesForEntry({
+      organizationId,
+      productionEntryId: current._id,
+      productId: wo?.productId,
+      operationName: current.operationName,
+      goodQty: 0,
+      rejectQty: 0,
+      isDelete: true,
+      session,
+    });
 
     await ProductionV2Audit.create(
       [

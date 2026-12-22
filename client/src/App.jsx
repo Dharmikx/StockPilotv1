@@ -41,6 +41,13 @@ const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.j
 const LandingPage = React.lazy(() => import('./pages/LandingPage.jsx'));
 const DemoGuidePage = React.lazy(() => import('./pages/DemoGuidePage.jsx'));
 const ProductionV2Page = React.lazy(() => import('./features/production-v2/ProductionV2Page.jsx'));
+const QualityV2Page = React.lazy(() => import('./features/quality-v2/QualityV2Page.jsx'));
+const MaintenanceV2Page = React.lazy(() => import('./features/maintenance-v2/MaintenanceV2Page.jsx'));
+const ToolroomV2Page = React.lazy(() => import('./features/toolroom-v2/ToolroomV2Page.jsx'));
+const StoresV2Page = React.lazy(() => import('./features/stores-v2/StoresV2Page.jsx'));
+const FinanceV2Page = React.lazy(() => import('./features/finance-v2/FinanceV2Page.jsx'));
+const HRV2Page = React.lazy(() => import('./features/hr-v2/HRV2Page.jsx'));
+const OwnerV2Page = React.lazy(() => import('./features/owner-v2/OwnerV2Page.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -891,6 +898,34 @@ export default function App() {
         {page === 'Production v2' && (
           <ProductionV2Page request={activeRequest} user={user} demoMode={isDemo} />
         )}
+
+        {page === 'Quality v2' && (
+          <QualityV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'Maintenance v2' && (
+          <MaintenanceV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'Toolroom v2' && (
+          <ToolroomV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'Stores v2' && (
+          <StoresV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'Finance v2' && (
+          <FinanceV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'HR v2' && (
+          <HRV2Page request={activeRequest} user={user} demoMode={isDemo} />
+        )}
+
+        {page === 'Executive v2' && (
+          <OwnerV2Page request={activeRequest} user={user} demoMode={isDemo} onNavigate={(p) => openModule({ page: p })} />
+        )}
         </Suspense>
 
         {fields[page] && (
@@ -1040,7 +1075,7 @@ export default function App() {
                     onClick={() =>
                       submit(
                         '/company/features',
-                        { setupOperations: false, jobWork: false, toolroom: false, planningChain: false, productMasterTemplates: false, financeAdvanced: false, hrAdvanced: false, productionV2: false },
+                        { setupOperations: false, jobWork: false, toolroom: false, planningChain: false, productMasterTemplates: false, financeAdvanced: false, hrAdvanced: false, productionV2: false, qualityV2: false, maintenanceV2: false, toolroomV2: false, storesV2: false, financeV2: false, hrV2: false, ownerV2: false },
                         'PATCH',
                       )
                     }
@@ -1054,7 +1089,7 @@ export default function App() {
                     onClick={() =>
                       submit(
                         '/company/features',
-                        { setupOperations: true, jobWork: true, toolroom: true, planningChain: true, productMasterTemplates: true, financeAdvanced: true, hrAdvanced: true, productionV2: true },
+                        { setupOperations: true, jobWork: true, toolroom: true, planningChain: true, productMasterTemplates: true, financeAdvanced: true, hrAdvanced: true, productionV2: true, qualityV2: true, maintenanceV2: true, toolroomV2: true, storesV2: true, financeV2: true, hrV2: true, ownerV2: true },
                         'PATCH',
                       )
                     }

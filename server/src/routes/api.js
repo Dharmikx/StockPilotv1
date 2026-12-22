@@ -205,7 +205,7 @@ router.patch('/notifications/:id/read',asyncRoute(async(req,res)=>{const doc=awa
 
 router.get('/company',asyncRoute(async(req,res)=>{const company=await cached('company',60,org(req),()=>Organization.findById(req.user.organizationId).lean());const copy=company?{...company}:null;if(!['owner','admin'].includes(req.user.role)&&copy)delete copy.companyCode;res.json({company:copy})}));
 router.patch('/company/features',permit('owner','admin'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({setupOperations:z.boolean(),jobWork:z.boolean(),toolroom:z.boolean(),planningChain:z.boolean(),productMasterTemplates:z.boolean(),financeAdvanced:z.boolean(),hrAdvanced:z.boolean(),productionV2:z.boolean().optional().default(true),abnormalConsumptionPct:z.number().min(0).max(100).optional().default(5)}).strict(),req.body);
+ const d=parse(z.object({setupOperations:z.boolean(),jobWork:z.boolean(),toolroom:z.boolean(),planningChain:z.boolean(),productMasterTemplates:z.boolean(),financeAdvanced:z.boolean(),hrAdvanced:z.boolean(),productionV2:z.boolean().optional().default(true),qualityV2:z.boolean().optional().default(true),storesV2:z.boolean().optional().default(true),toolroomV2:z.boolean().optional().default(true),maintenanceV2:z.boolean().optional().default(true),financeV2:z.boolean().optional().default(true),hrV2:z.boolean().optional().default(true),ownerV2:z.boolean().optional().default(true),abnormalConsumptionPct:z.number().min(0).max(100).optional().default(5)}).strict(),req.body);
  const company=await Organization.findByIdAndUpdate(req.user.organizationId,{$set:{featureFlags:d}},{new:true}).lean();
  res.json({company});
 }));

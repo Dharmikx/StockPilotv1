@@ -8,6 +8,13 @@ import { isIP } from "node:net";
 
 import api from "./routes/api.js";
 import productionV2Router from "./modules/production-v2/routes.js";
+import qualityV2Router from "./modules/quality-v2/routes.js";
+import maintenanceV2Router from "./modules/maintenance-v2/routes.js";
+import toolroomV2Router from "./modules/toolroom-v2/routes.js";
+import storesV2Router from "./modules/stores-v2/routes.js";
+import financeV2Router from "./modules/finance-v2/routes.js";
+import hrV2Router from "./modules/hr-v2/routes.js";
+import ownerV2Router from "./modules/owner-v2/routes.js";
 import { auth } from "./middleware/auth.js";
 import { connectDB } from "./lib/db.js";
 
@@ -157,7 +164,18 @@ app.use(
 
 // Protect AI/OCR extraction endpoints from abuse and quota exhaustion
 app.use(
-  ["/api/documents/extract", "/api/documents/:id/retry", "/api/v2/production/ai/extract", "/api/v2/production/ai/ask"],
+  [
+    "/api/documents/extract",
+    "/api/documents/:id/retry",
+    "/api/v2/production/ai/extract",
+    "/api/v2/production/ai/ask",
+    "/api/v2/quality/ai/draft-capa",
+    "/api/v2/quality/ai/inspect-draft",
+    "/api/v2/maintenance/ai/breakdown-draft",
+    "/api/v2/hr/ai/notice-draft",
+    "/api/v2/hr/ai/policy-ask",
+    "/api/v2/owner/ask",
+  ],
   rateLimit({
     windowMs: 10 * 60 * 1000,
     limit: 60,
@@ -183,6 +201,13 @@ app.use("/api", async (req, res, next) => {
 });
 
 app.use("/api/v2/production", auth, productionV2Router);
+app.use("/api/v2/quality", auth, qualityV2Router);
+app.use("/api/v2/maintenance", auth, maintenanceV2Router);
+app.use("/api/v2/toolroom", auth, toolroomV2Router);
+app.use("/api/v2/stores", auth, storesV2Router);
+app.use("/api/v2/finance", auth, financeV2Router);
+app.use("/api/v2/hr", auth, hrV2Router);
+app.use("/api/v2/owner", auth, ownerV2Router);
 app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: "Route not found" }));

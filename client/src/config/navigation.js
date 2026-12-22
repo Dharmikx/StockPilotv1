@@ -29,6 +29,7 @@ import {
   Layers,
   FileText,
   CheckCircle2,
+  ShieldCheck,
   Settings,
   UserCog,
   GitBranch,
@@ -49,8 +50,15 @@ export const DOMAIN_GROUPS = [
 ];
 
 export const FEATURE_META = [
+  { key: 'ownerV2', label: 'Executive Owner Cockpit v2 (Factory Today & Voice Ask)', desc: 'Unified plant today view, Needs Attention queue, daily digest & safe Hindi/English voice Q&A.' },
   { key: 'setupOperations', label: 'Setup-wise Operations & WIP Transfers', desc: 'Multi-setup routing execution, setup rework, and partial transfers between machines.' },
   { key: 'productionV2', label: 'Production Control v2 (Fast Mobile Entry & Delay Risk)', desc: 'Mobile fast entry, photo/voice AI drafts, 7-day delay risk alerts, BOM shortage & safe Q&A.' },
+  { key: 'qualityV2', label: 'Quality Control v2 (Tolerance, NCR, Lot Trace & CAPA)', desc: 'Live red reading tolerances, 1-tap NCR disposition, end-to-end lot trace, gauge calibration & 8D CAPA.' },
+  { key: 'maintenanceV2', label: 'Machine Maintenance v2 (Breakdowns, PM, MTTR & MTBF)', desc: 'QR breakdown tickets, preventive maintenance checklists, spare consumption & repeat-fault alerts.' },
+  { key: 'storesV2', label: 'Stores & Warehouse Control v2 (IQC Holds, ABC & Counts)', desc: 'Available vs IQC-held stock, lead-time reorder, ABC & 90/180d slow/dead analysis, cycle counts.' },
+  { key: 'financeV2', label: 'Finance Controls v2 (3-Way Match, Bank CSV, GSTR-2B & MSME)', desc: 'PO-GRN-Bill 3-way match, paise-exact bank import, GSTR-2B ITC check, MSME 45d due tracker & Tally XML.' },
+  { key: 'hrV2', label: 'HR & Workforce v2 (Flags, Pre-Payroll, Skills & Notice AI)', desc: 'Missing punch/OT flags, >30% payroll anomaly guard, L1-L4 skill matrix, leave-safe roster & notice drafter.' },
+  { key: 'toolroomV2', label: 'Dies, Moulds & Stroke Control v2', desc: 'Register dies/moulds with automatic stroke counting from Production v2 & 80%/100% service warnings.' },
   { key: 'jobWork', label: 'Customer Job-Work & Custody Ledger', desc: 'Job-work orders, customer-owned material inward/outward challans, and scrap tracking.' },
   { key: 'toolroom', label: 'Toolroom & Regrinding Control', desc: 'Inserts/endmills stock, machine issue/return, and vendor regrind tracking.' },
   { key: 'planningChain', label: 'Requisitions, Indents, Issues & MRP', desc: 'Material requisitions, purchase indents, issue slips, BOMs, work orders, and procurement planning.' },
@@ -78,6 +86,16 @@ export const MODULES = [
     icon: LayoutDashboard,
     desc: 'KPI overview, quick launch, low stock & department hub',
     keywords: 'home overview dashboard summary charts kpi',
+  },
+  {
+    id: 'Executive v2',
+    page: 'Executive v2',
+    featureFlag: 'ownerV2',
+    label: 'Owner Cockpit & Voice Ask',
+    group: 'Overview',
+    icon: Cpu,
+    desc: '7-department factory today summary, Needs Attention queue & Hindi/EN Ask ERP',
+    keywords: 'owner executive today alerts voice ask digest summary',
   },
 
   // --- FINANCE & TALLY ---
@@ -171,6 +189,16 @@ export const MODULES = [
     icon: Building2,
     desc: 'Cost categories, department/job costing, budgets & multi-currency',
     keywords: 'cost centre budget variance currency usd eur',
+  },
+  {
+    id: 'Finance v2',
+    page: 'Finance v2',
+    featureFlag: 'financeV2',
+    label: '3-Way Match, 2B & MSME (v2)',
+    group: 'Finance & Tally',
+    icon: ShieldCheck,
+    desc: 'PO-GRN-Bill 3-way match, Bank CSV paise check, GSTR-2B ITC, MSME 45d & Tally XML',
+    keywords: '3-way match gstr2b bank import msme 43bh tally xml cashflow',
   },
 
   // --- HR & ADMIN ---
@@ -266,6 +294,16 @@ export const MODULES = [
     desc: 'Company announcements, policy circulars & employee support tickets',
     keywords: 'announcement notice policy circular helpdesk ticket support complaint',
   },
+  {
+    id: 'HR v2',
+    page: 'HR v2',
+    featureFlag: 'hrV2',
+    label: 'Flags, Pre-Payroll & Skills (v2)',
+    group: 'HR & Admin',
+    icon: UserCheck,
+    desc: 'Attendance exception flags, >30% payroll anomaly guard, L1-L4 skills & AI notice drafter',
+    keywords: 'attendance flags pre-payroll skill matrix shift roster notice drafter',
+  },
 
   // --- SALES & ORDERS ---
   { id: 'Customers', page: 'Customers', label: 'Customers', group: 'Sales & Orders', icon: Users, desc: 'Customer master & codes', keywords: 'customer client buyer' },
@@ -277,6 +315,7 @@ export const MODULES = [
   // --- PRODUCTION & SHOPFLOOR ---
   { id: 'Work Orders', page: 'Work Orders', featureFlag: 'planningChain', label: 'Work Orders', group: 'Production & Shopfloor', icon: ClipboardList, desc: 'Manufacturing work orders linked to BOM & routing', keywords: 'work order mwo production plan' },
   { id: 'Production v2', page: 'Production v2', featureFlag: 'productionV2', label: 'Fast Shopfloor & Risk (v2)', group: 'Production & Shopfloor', icon: Factory, desc: 'Fast mobile entry, photo/voice AI drafts, delay warnings & BOM shortage alerts', keywords: 'fast entry mobile photo voice delay risk shortage rejection spike ask production' },
+  { id: 'Maintenance v2', page: 'Maintenance v2', featureFlag: 'maintenanceV2', label: 'Machine Breakdowns & PM (v2)', group: 'Production & Shopfloor', icon: Wrench, desc: 'QR breakdown tickets, PM checklists, spare parts issue, MTTR & MTBF', keywords: 'maintenance breakdown pm checklist mttr mtbf spare machine down' },
   { id: 'Production Batches', page: 'Production Batches', label: 'Production Batches', group: 'Production & Shopfloor', icon: Boxes, desc: 'Batch planning, drawings, lots & traceability', keywords: 'batch lot traceability' },
   { id: 'Setup Operations', page: 'Setup Operations', featureFlag: 'setupOperations', label: 'Setup Operations', group: 'Production & Shopfloor', icon: GitBranch, desc: 'Setup-wise WIP, rework & partial transfers', keywords: 'setup transfer wip rework operation' },
   { id: 'Production Records', page: 'Production Records', label: 'Production Records', group: 'Production & Shopfloor', icon: History, desc: 'Shift-wise OK, reject & rework logs', keywords: 'daily production log shift output' },
@@ -290,9 +329,11 @@ export const MODULES = [
   { id: 'Drawings', page: 'Drawings', label: 'Drawings & Revisions', group: 'Quality & Engineering', icon: ScanLine, desc: 'Engineering drawings & revision history', keywords: 'drawing cad revision' },
   { id: 'Material Lots', page: 'Material Lots', label: 'Material Lots (IQC)', group: 'Quality & Engineering', icon: Boxes, desc: 'Incoming material lot QC pass/fail', keywords: 'material lot incoming qc' },
   { id: 'Inspections', page: 'Inspections', label: 'Inspections (Serial QC)', group: 'Quality & Engineering', icon: CheckCircle2, desc: 'Multi-serial inspection reports & QC approval', keywords: 'inspection serial qc report' },
+  { id: 'Quality v2', page: 'Quality v2', featureFlag: 'qualityV2', label: 'Quality Control, NCR & CAPA (v2)', group: 'Quality & Engineering', icon: CheckCircle2, desc: 'Live red reading tolerances, 1-tap NCR, lot traceability, gauges & 8D CAPA', keywords: 'quality ncr capa calibration gauge traceability pareto repeat defect' },
 
   // --- INVENTORY & STORE ---
   { id: 'Inventory', page: 'Inventory', label: 'Stock Balances', group: 'Inventory & Store', icon: Boxes, desc: 'Live warehouse stock & manual adjustments', keywords: 'inventory stock balance adjust' },
+  { id: 'Stores v2', page: 'Stores v2', featureFlag: 'storesV2', label: 'IQC Holds, ABC & Counts (v2)', group: 'Inventory & Store', icon: Boxes, desc: 'Available vs IQC-held stock, lead-time reorder, ABC/slow-dead & cycle counts', keywords: 'stores iqc hold abc slow dead reorder cycle count' },
   { id: 'Warehouses', page: 'Warehouses', label: 'Warehouses', group: 'Inventory & Store', icon: Warehouse, desc: 'Storage locations & plant stores', keywords: 'warehouse store location' },
   { id: 'Suppliers', page: 'Suppliers', label: 'Suppliers', group: 'Inventory & Store', icon: Truck, desc: 'Vendor & raw material supplier master', keywords: 'supplier vendor' },
   { id: 'Purchase Orders', page: 'Purchase Orders', label: 'Purchase Orders', group: 'Inventory & Store', icon: ClipboardList, desc: 'Create & submit supplier POs', keywords: 'purchase order po buying' },
@@ -308,6 +349,7 @@ export const MODULES = [
 
   // --- TOOLROOM ---
   { id: 'Toolroom', page: 'Toolroom', featureFlag: 'toolroom', label: 'Tools & Regrinding', group: 'Toolroom', icon: Wrench, desc: 'Inserts, endmills, machine issues & regrind tracking', keywords: 'toolroom tools inserts endmill regrind' },
+  { id: 'Toolroom v2', page: 'Toolroom v2', featureFlag: 'toolroomV2', label: 'Dies, Moulds & Strokes (v2)', group: 'Toolroom', icon: Wrench, desc: 'Die/mould register with auto Production v2 stroke counting & 80%/100% service warnings', keywords: 'die mould fixture stroke counter service warning tool life' },
 
   // --- ADMINISTRATION ---
   { id: 'Company', page: 'Company', label: 'Company & Joining Code', group: 'Administration', icon: Building2, desc: 'Organization identity & employee joining code', keywords: 'company code profile organization' },
@@ -315,9 +357,9 @@ export const MODULES = [
   { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
-const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production v2', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
-const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
-const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections'];
+const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production v2', 'Maintenance v2', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
+const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Stores v2', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Toolroom v2', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
+const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections', 'Quality v2'];
 
 // Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
 export const ROLE_ALLOWED_PAGES = {
@@ -325,14 +367,14 @@ export const ROLE_ALLOWED_PAGES = {
   production_supervisor: prodPages,
   production_user: prodPages,
   quality_manager: qualityPages,
-  qc_inspector: ['Dashboard', 'Drawings', 'Material Lots', 'Inspections'],
+  qc_inspector: ['Dashboard', 'Drawings', 'Material Lots', 'Inspections', 'Quality v2'],
   store_manager: storePages,
   store_supervisor: storePages,
   store_user: storePages,
-  finance_manager: ['Dashboard', 'Finance & Tally', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  accountant: ['Dashboard', 'Finance & Tally', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  hr_manager: ['Dashboard', 'HR & Admin'],
-  hr_executive: ['Dashboard', 'HR & Admin'],
+  finance_manager: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  accountant: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  hr_manager: ['Dashboard', 'HR & Admin', 'HR v2'],
+  hr_executive: ['Dashboard', 'HR & Admin', 'HR v2'],
   worker: [],
   viewer: ['Dashboard'],
 };

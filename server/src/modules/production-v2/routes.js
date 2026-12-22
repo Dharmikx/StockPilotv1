@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting } from '../../../models/index.js';
-import { permit } from '../../../middleware/auth.js';
-import { asyncRoute, bad } from '../../../lib/errors.js';
-import { owned, validId } from '../../../lib/operations.js';
+import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting } from '../../models/index.js';
+import { permit } from '../../middleware/auth.js';
+import { asyncRoute, bad } from '../../lib/errors.js';
+import { owned, validId } from '../../lib/operations.js';
 import { ProductionAIDraft, REJECTION_REASONS, WorkOrderProgress } from './models.js';
 import { createBulkEntries, createEntry, listEntries, softDeleteEntry, updateEntry } from './services/entry.service.js';
 import { recalculateWorkOrderProgress } from './services/delay.service.js';

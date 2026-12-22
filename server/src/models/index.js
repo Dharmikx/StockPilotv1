@@ -15,6 +15,13 @@ const featureFlagsSchema = new Schema(
     hrAdvanced: { type: Boolean, default: true },
     productionV2: { type: Boolean, default: true },
     abnormalConsumptionPct: { type: Number, default: 5, min: 0, max: 100 },
+    qualityV2: { type: Boolean, default: true },
+    storesV2: { type: Boolean, default: true },
+    toolroomV2: { type: Boolean, default: true },
+    maintenanceV2: { type: Boolean, default: true },
+    financeV2: { type: Boolean, default: true },
+    hrV2: { type: Boolean, default: true },
+    ownerV2: { type: Boolean, default: true },
   },
   { _id: false },
 );

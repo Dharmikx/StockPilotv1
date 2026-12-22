@@ -30,7 +30,8 @@ const PLAYBOOK_STEPS = [
     howTo: [
       'Register company once to get a 6-letter employee joining code.',
       'Open Team & Roles to assign Owner, Admin, HR, Finance, Production, QC, Store, or isolated Worker roles.',
-      'Use Settings -> Company-Wide ERP Modules to turn Setup Operations, Job Work, Toolroom, or Planning ON/OFF for every employee.',
+      'Use Settings -> Company-Wide ERP Modules to turn Setup Operations, Job Work, Quality v2, Maintenance v2, Finance v2, or HR v2 ON/OFF for every employee.',
+      'Open Executive Owner Cockpit v2 for unified 7-department plant KPIs, Needs Attention queue & Hindi/EN Voice Ask.',
     ],
   },
   {

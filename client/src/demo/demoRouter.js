@@ -73,7 +73,16 @@ export function createDemoRequest(onWriteBlocked) {
     const cleanMethod = String(method || 'GET').toUpperCase();
     const [rawPath, rawQuery] = String(path || '').split('?');
 
-    // Pure read-only AI Q&A endpoint is allowed in Demo Mode against seeded data (ZERO DB calls)
+    // Pure read-only AI Q&A endpoints are allowed in Demo Mode against seeded data (ZERO DB calls)
+    if (cleanMethod === 'POST' && rawPath === '/v2/owner/ask') {
+      const q = String(body?.question || '').toLowerCase();
+      if (/break|down|machine|kharab/.test(q)) return { ok: true, data: { intent: 'open_breakdowns', answer: '1 machine breakdown ticket currently open (CNC-01 coolant pressure alarm).' } };
+      if (/reject|ncr|quality/.test(q)) return { ok: true, data: { intent: 'today_quality', answer: '1 open NCR (NCR-2026-004) and 1 gauge due calibration within 15 days.' } };
+      if (/die|mould|tool|stroke/.test(q)) return { ok: true, data: { intent: 'tool_service_due', answer: '1 die (DIE-401 Progressive Flange Blanking Die) is at 84% of stroke service limit (8,400 / 10,000).' } };
+      if (/present|attendance|staff|haazri/.test(q)) return { ok: true, data: { intent: 'today_attendance', answer: 'Attendance today: 18 present out of 20 active employees.' } };
+      if (/sale|purchase|cash|finance/.test(q)) return { ok: true, data: { intent: 'today_finance', answer: 'Today posted vouchers: Sales INR 1,85,000, Purchase INR 62,000.' } };
+      return { ok: true, data: { intent: 'today_production', answer: 'Today: 307 good pieces produced, 3 rejected (0.97%), 1 delay log on MWO-2026-031.' } };
+    }
     if (cleanMethod === 'POST' && rawPath === '/v2/production/ai/ask') {
       const q = String(body?.question || '').toLowerCase();
       if (q.includes('delay') || q.includes('late') || q.includes('risk')) {
@@ -511,6 +520,82 @@ export function createDemoRequest(onWriteBlocked) {
               ],
             },
           ],
+        },
+      };
+    }
+
+    // --- 7 NEW ENTERPRISE v2 MODULES (DEMO READ-ONLY MOCKS) ---
+    if (rawPath === '/v2/quality/context') return { ok: true, data: { items: DEMO_PRODUCTS, workOrders: DEMO_WORK_ORDERS, plans: [{ _id: 'qp-1', stage: 'in_process', operationName: 'Setup 1 OD Turning', itemId: DEMO_PRODUCTS[0]._id, parameters: [{ name: 'OD Bearing Journal', min: 49.98, max: 50.02, unit: 'mm' }] }], gauges: [{ _id: 'qg-1', code: 'MIC-012', name: 'Outside Micrometer 25-50mm', nextDue: '2026-12-28' }] } };
+    if (rawPath === '/v2/quality/inspections') return { ok: true, data: { inspections: [{ _id: 'qi-1', lotNo: 'LOT-2026-08', stage: 'in_process', inspectedQty: 20, rejectedQty: 1, result: 'reject', itemId: DEMO_PRODUCTS[0] }] } };
+    if (rawPath === '/v2/quality/ncrs') return { ok: true, data: { ncrs: [{ _id: 'qncr-1', ncrNo: 'NCR-2026-004', lotNo: 'LOT-2026-08', defectCode: 'OUT_OF_TOLERANCE', qty: 1, status: 'open', disposition: 'pending', itemId: DEMO_PRODUCTS[0] }] } };
+    if (rawPath === '/v2/quality/capas') return { ok: true, data: { capas: [{ _id: 'qca-1', capaNo: 'CAPA-101', rootCause: 'Insert wear after 85 pcs causing OD oversize' }] } };
+    if (rawPath === '/v2/quality/dashboard') return { ok: true, data: { repeatDefects: [{ defectCode: 'SURFACE_FINISH', itemName: DEMO_PRODUCTS[0].name, count: 3 }], pareto: [{ defectCode: 'SURFACE_FINISH', qty: 5 }, { defectCode: 'OD_OVERSIZE', qty: 2 }], gaugeAlerts: [] } };
+    if (rawPath.startsWith('/v2/quality/trace/')) return { ok: true, data: { materialLots: [DEMO_MATERIAL_LOTS[0]], batches: [DEMO_BATCHES[0]], productionEntries: [{ _id: 'pe-1' }], inspections: [{ _id: 'qi-1', lotNo: 'LOT-2026-08', result: 'accept' }], ncrs: [], dispatches: [DEMO_DISPATCHES[0]] } };
+
+    if (rawPath === '/v2/maintenance/breakdowns') return { ok: true, data: { breakdowns: [{ _id: 'bk-1', ticketNo: 'BD-202611', machineId: DEMO_MACHINES[0], description: 'Coolant pressure drop alarm', status: 'assigned', priority: 'high' }] } };
+    if (rawPath === '/v2/maintenance/pm-plans') return { ok: true, data: { plans: [{ _id: 'pm-1', title: 'Monthly Spindle Runout & Lubrication', machineId: DEMO_MACHINES[0], everyDays: 30, nextDue: '2026-12-27' }] } };
+    if (rawPath === '/v2/maintenance/dashboard') return { ok: true, data: { repeatFaults: [], machineStats: [{ machineId: DEMO_MACHINES[0]._id, machineName: DEMO_MACHINES[0].name, code: DEMO_MACHINES[0].code, breakdownsMonth: 2, downtimeMinutes: 90, mttrMinutes: 45, mtbfMinutes: 14310 }] } };
+
+    if (rawPath === '/v2/toolroom/tools') return { ok: true, data: { tools: [{ _id: 'die-1', code: 'DIE-401', name: 'Progressive Flange Blanking Die', type: 'die', status: 'available', strokesSinceService: 8400, serviceLimit: 10000, totalStrokes: 48400, nextAlert: 'warning_80' }] } };
+
+    if (rawPath === '/v2/stores/summary') {
+      return {
+        ok: true,
+        data: {
+          belowReorderCount: 1,
+          slowOrDeadCount: 1,
+          holdsCount: 1,
+          items: DEMO_PRODUCTS.map((p, idx) => ({
+            productId: p._id,
+            name: p.name,
+            sku: p.sku,
+            category: p.category,
+            unit: p.unit || 'pcs',
+            onHand: 120 - idx * 15,
+            heldQty: idx === 0 ? 20 : 0,
+            available: 100 - idx * 15,
+            reorderPoint: 30,
+            belowReorder: 100 - idx * 15 <= 30,
+            abcClass: idx === 0 ? 'A' : idx === 1 ? 'B' : 'C',
+            movementClass: idx === 4 ? 'slow_90d' : 'active',
+          })),
+        },
+      };
+    }
+    if (rawPath === '/v2/stores/holds') return { ok: true, data: [{ _id: 'sh-1', lotNo: 'LOT-RAW-901', productId: DEMO_PRODUCTS[4], qty: 20, holdStatus: 'on_hold' }] };
+    if (rawPath === '/v2/stores/counts') return { ok: true, data: [{ _id: 'sc-1', countNo: 'CNT-DEMO-1', warehouseId: DEMO_WAREHOUSES[0], status: 'draft', lines: [{ productName: DEMO_PRODUCTS[0].name, systemQty: 120, countedQty: 118, variance: -2 }] }] };
+
+    if (rawPath === '/v2/finance/three-way-match') return { ok: true, data: [{ _id: 'twm-1', status: 'mismatch', poAmountPaise: 5000000, billedAmountPaise: 5250000, differences: ['Billed amount (52500) exceeds PO amount (50000)'] }] };
+    if (rawPath === '/v2/finance/msme-tracker') return { ok: true, data: { profiles: [], alerts: [{ voucherId: 'mv-1', supplierName: 'Shree Alloy Steel Traders', voucherNumber: 'PUR-0014', dueDate: '2026-12-26', daysLeft: 4, overdue: false }] } };
+    if (rawPath === '/v2/finance/cashflow-forecast') return { ok: true, data: { horizonDays: 30, expectedInflow: 685000, expectedOutflow: 410000, netProjected: 275000 } };
+    if (rawPath === '/v2/finance/gstr2b') return { ok: true, data: [{ _id: 'g2b-1', invoiceNo: 'SAS/26-27/109', matchStatus: 'matched', note: 'ITC verified' }] };
+    if (rawPath === '/v2/finance/bank-imports') return { ok: true, data: [{ _id: 'bi-1', filename: 'hdfc-dec.csv', rows: [{}], balanceMatches: true }] };
+
+    if (rawPath === '/v2/hr/attendance-flags') return { ok: true, data: [{ _id: 'hf-1', employeeId: { name: 'Ramesh Patel' }, date: '2026-12-21', type: 'missing_checkout', details: 'Checked in 08:55, missing check-out' }] };
+    if (rawPath === '/v2/hr/pre-payroll-check') return { ok: true, data: { month: 12, year: 2026, runStatus: 'draft', warnings: [{ employeeName: 'Hitesh Patel', severity: 'high', reason: 'Missing Bank Account or IFSC code' }] } };
+    if (rawPath === '/v2/hr/skills') return { ok: true, data: [{ _id: 'hs-1', employeeId: { name: 'Ramesh Patel' }, operationName: 'Setup 1: CNC OD/ID Turning', level: 'L4_trainer' }] };
+    if (rawPath === '/v2/hr/roster') return { ok: true, data: [{ _id: 'hr-1', date: '2026-12-22', employeeId: { name: 'Ramesh Patel' }, shiftId: { name: 'Day Shift' } }] };
+
+    if (rawPath === '/v2/owner/today') {
+      return {
+        ok: true,
+        data: {
+          summary: {
+            date: new Date().toISOString().slice(0, 10),
+            production: { goodQty: 307, rejectQty: 3, rejectRatePct: 0.97, delaysToday: 1 },
+            quality: { openNCRs: 1, gaugesDueSoon: 1 },
+            maintenance: { openBreakdowns: 1 },
+            toolroom: { toolsServiceDue: 1 },
+            stores: { pendingSalesOrders: 2, pendingPurchaseOrders: 2 },
+            hr: { presentToday: 18, activeEmployees: 20 },
+            finance: { salesToday: 185000, purchaseToday: 62000, vouchersPostedToday: 4 },
+          },
+          alerts: [
+            { _id: 'oa-1', targetPage: 'Maintenance v2', status: 'open', message: '1 machine breakdown ticket currently open (CNC-01 coolant drop)' },
+            { _id: 'oa-2', targetPage: 'Toolroom v2', status: 'open', message: '1 die/mould reached >=80% stroke service limit (DIE-401)' },
+            { _id: 'oa-3', targetPage: 'Quality v2', status: 'open', message: '1 open Quality NCR waiting disposition (NCR-2026-004)' },
+          ],
+          digestText: 'StockPilot Daily Digest\n• Production: 307 good pcs | 3 reject (0.97%)\n• Workforce: 18/20 present today\n• Maintenance: 1 open breakdown\n• Quality & Tooling: 1 open NCR, 1 die at 84% life\n• Orders & Finance: 2 open Sales Orders | INR 1,85,000 billed today',
         },
       };
     }
