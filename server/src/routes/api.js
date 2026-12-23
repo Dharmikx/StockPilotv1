@@ -7,6 +7,7 @@ import {Organization,User,Warehouse,Supplier,Product,Stock,Movement,PurchaseOrde
 import {auth,permit,permitCreate,invalidateAuthCache} from '../middleware/auth.js';
 import {asyncRoute,bad} from '../lib/errors.js';
 import {owned,moveStock,transaction,validId} from '../lib/operations.js';
+import {syncPurchaseToToolroom,inferToolSubCategory} from '../lib/toolSync.js';
 import {orderTotal} from '../lib/stock.js';
 import {splitQuantities,dispatchable} from '../lib/quality.js';
 import {issueEmailToken,consumeEmailToken} from '../lib/mail.js';
@@ -213,7 +214,7 @@ router.post('/company/categories',permitCreate('canCreateProduct'),asyncRoute(as
  const d=parse(z.object({label:z.string().trim().min(1).max(60)}),req.body);
  const orgDoc=await Organization.findById(req.user.organizationId).lean();
  if(!orgDoc)bad('Company not found',404);
- const defaults={unclassified:'Unclassified / legacy',customer_owned:'Customer-supplied material / component',manufactured:'In-house manufactured product',raw_material:'Raw material',stationery:'Office stationery',machine_spare:'Machine spare / equipment part',consumable:'Consumable',miscellaneous:'Miscellaneous'};
+ const defaults={unclassified:'Unclassified / legacy',customer_owned:'Customer-supplied material / component',manufactured:'In-house manufactured product',raw_material:'Raw material',toolroom:'Toolroom Tool (Insert / Endmill / Drill / Special)',stationery:'Office stationery',machine_spare:'Machine spare / equipment part',consumable:'Consumable',miscellaneous:'Miscellaneous'};
  const existing=(orgDoc.customCategories||[]);
  const baseKey=d.label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40)||'custom_cat';
  const dupDefault=Object.entries(defaults).find(([k,v])=>k===baseKey||v.toLowerCase()===d.label.toLowerCase());
@@ -300,6 +301,7 @@ router.post('/purchase-orders/:id/receive',permit('owner','admin','store_user'),
    if(!ordered)bad('Product not on order');
    if(ordered.received+line.quantity>ordered.quantity)bad('Receipt exceeds ordered quantity');
    await moveStock({org:org(req),productId:line.productId,warehouseId:String(order.warehouseId),delta:line.quantity,type:'receipt',reference:String(order._id),actorId:req.user.id,session});
+   await syncPurchaseToToolroom({organizationId:org(req),productId:line.productId,quantity:line.quantity,supplierId:order.supplierId,reference:`PO:${String(order._id).slice(-6).toUpperCase()}`,actorId:req.user.id,session});
    ordered.received+=line.quantity;
   }
   order.status=order.lines.every(x=>x.received===x.quantity)?'received':'partial';await order.save({session});return order;
@@ -963,11 +965,38 @@ router.post('/setuptransfers',permit('owner','admin','production_user'),asyncRou
 // Toolroom ledger uses atomic balance transitions. All references are tenant-scoped.
 router.get('/toolitems',list(ToolItem));
 router.get('/toolmovements',list(ToolMovement));
-router.get('/toolbalances',asyncRoute(async(req,res)=>res.json({items:await ToolBalance.find({organizationId:org(req)}).populate('toolId','name code category manufacturerCode reorderPoint unit').lean()})));
+router.get('/toolbalances',asyncRoute(async(req,res)=>res.json({items:await ToolBalance.find({organizationId:org(req)}).populate({path:'toolId',select:'name code category manufacturer manufacturerCode grade coating diameter supplierId productId reorderPoint unit',populate:[{path:'productId',select:'name sku category'},{path:'supplierId',select:'name'}]}).lean()})));
 router.get('/toolregrinds',list(ToolRegrindBatch));
 router.post('/toolitems',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({code:text,name:text,category:z.enum(['insert','endmill','drill','chamfer','special','other']),manufacturer:z.string().default(''),manufacturerCode:z.string().default(''),grade:z.string().default(''),diameter:z.number().min(0).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),reorderPoint:z.number().int().min(0).default(5),notes:z.string().default('')}),req.body);
- const doc=await ToolItem.create({...d,organizationId:org(req)});await ToolBalance.create({organizationId:org(req),toolId:doc._id});res.status(201).json(doc);
+ const d=parse(z.object({productId:id.optional().nullable(),supplierId:id.optional().nullable(),syncCurrentStock:z.boolean().optional().default(true),code:text,name:text,category:z.enum(['insert','endmill','drill','chamfer','special','other']),manufacturer:z.string().default(''),manufacturerCode:z.string().default(''),grade:z.string().default(''),coating:z.string().default(''),diameter:z.number().min(0).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),reorderPoint:z.number().int().min(0).default(5),notes:z.string().default('')}),req.body);
+ const created=await transaction(async session=>{
+  let linkedProd=null;
+  if(d.productId){
+   linkedProd=await owned(Product,d.productId,org(req),session);
+   const dup=await ToolItem.findOne({organizationId:org(req),productId:linkedProd._id}).session(session).lean();
+   if(dup)bad(`Product ${linkedProd.sku} is already linked to Tool ${dup.code}`,409);
+  }
+  if(d.supplierId)await owned(Supplier,d.supplierId,org(req),session);
+  const [tool]=await ToolItem.create([{...d,productId:linkedProd?linkedProd._id:null,supplierId:d.supplierId||null,name:d.name||linkedProd?.name,category:d.category||inferToolSubCategory(d.name||linkedProd?.name),unit:d.unit||linkedProd?.unit||'pcs',organizationId:org(req)}],{session});
+  let initAvail=0;
+  if(linkedProd&&d.syncCurrentStock!==false){
+   const agg=await Stock.aggregate([{$match:{organizationId:linkedProd.organizationId,productId:linkedProd._id}},{$group:{_id:null,qty:{$sum:'$quantity'}}}]).session(session);
+   initAvail=Math.max(0,Math.round(Number(agg[0]?.qty||0)));
+  }
+  await ToolBalance.create([{organizationId:org(req),toolId:tool._id,available:initAvail}],{session});
+  if(initAvail>0){
+   await ToolMovement.create([{organizationId:org(req),toolId:tool._id,type:'purchase',quantity:initAvail,supplierId:d.supplierId||null,reference:`SYNC:${linkedProd.sku}`,notes:'Imported existing Store stock on link',actorId:req.user.id}],{session});
+  }
+  return tool;
+ });
+ res.status(201).json(created);
+}));
+router.patch('/toolitems/:id',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
+ const d=parse(z.object({code:text.optional(),name:text.optional(),category:z.enum(['insert','endmill','drill','chamfer','special','other']).optional(),manufacturer:z.string().optional(),manufacturerCode:z.string().optional(),grade:z.string().optional(),coating:z.string().optional(),diameter:z.number().min(0).nullable().optional(),supplierId:id.nullable().optional(),reorderPoint:z.number().int().min(0).optional(),notes:z.string().optional()}).strict(),req.body);
+ if(d.supplierId)await owned(Supplier,d.supplierId,org(req));
+ const updated=await ToolItem.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});
+ if(!updated)bad('Tool item not found',404);
+ res.json(updated);
 }));
 const toolChanges={purchase:['available',1],issue:['available',-1,'issued',1],return_usable:['issued',-1,'available',1],return_worn:['issued',-1,'worn',1],scrap:['worn',-1,'scrapped',1]};
 router.post('/toolmovements',permit('owner','admin','store_user','production_user'),asyncRoute(async(req,res)=>{

@@ -15,6 +15,7 @@ import {
 import { checkRosterConflict, detectAttendanceFlags, runPrePayrollChecks } from '../src/modules/hr-v2/routes.js';
 import { classifyOwnerQuestionIntent } from '../src/modules/owner-v2/routes.js';
 import { computeOrder360Costing } from '../src/modules/owner-v2/order360.service.js';
+import { isToolroomCategory, inferToolSubCategory } from '../src/lib/toolSync.js';
 
 test('Quality v2: reading tolerance check flags out-of-range dimensions & repeat defects (3+ in 7d)', () => {
   const evalOut = evaluateInspectionReadings([
@@ -179,4 +180,14 @@ test('Order-360 Costing: computes unit cost, net profit & margin % for In-House 
   assert.equal(wf2.totalCost, 243742);
   assert.equal(wf2.costPerUnit, 2437.42);
   assert.equal(wf2.netProfit, 76258);
+});
+
+test('ToolSync: filters toolroom product category & infers insert/endmill/drill subtypes cleanly', () => {
+  assert.equal(isToolroomCategory('toolroom'), true);
+  assert.equal(isToolroomCategory('custom_tool_crib'), true);
+  assert.equal(isToolroomCategory('raw_material'), false);
+  assert.equal(inferToolSubCategory('10mm 4-Flute Solid Carbide Endmill'), 'endmill');
+  assert.equal(inferToolSubCategory('CNMG 120408 Turning Insert'), 'insert');
+  assert.equal(inferToolSubCategory('8.5mm Thru Coolant Drill'), 'drill');
+  assert.equal(inferToolSubCategory('ER32 Collet 10mm'), 'special');
 });

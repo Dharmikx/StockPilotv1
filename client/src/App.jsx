@@ -73,7 +73,7 @@ const PAGE_ENDPOINTS = {
   Inspections: ['inspections', 'productionbatches', 'qctemplates', 'processroutings'],
   Dispatches: ['dispatches', 'productionbatches', 'dispatch-readiness'],
   'Product Master': ['products', 'machines', 'processroutings', 'qctemplates'],
-  Toolroom: ['toolitems', 'toolbalances', 'toolmovements', 'toolregrinds', 'machines', 'operators', 'suppliers'],
+  Toolroom: ['toolitems', 'toolbalances', 'toolmovements', 'toolregrinds', 'machines', 'operators', 'suppliers', 'products', 'stock'],
   'Manufacturing BOM': ['manufacturingboms', 'products', 'suppliers', 'machines', 'toolitems'],
   'Material Requisitions': ['materialrequisitions', 'products', 'suppliers'],
   'Material Indents': ['materialindents', 'materialrequisitions', 'products', 'suppliers', 'warehouses'],

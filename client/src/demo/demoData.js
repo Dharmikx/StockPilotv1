@@ -77,6 +77,7 @@ export const DEMO_PRODUCTS = [
   { _id: '65d000000000000000000408', name: 'Semi-Synthetic CNC Coolant', sku: 'CONS-COOL-20', category: 'consumable', unit: 'liter', description: 'High-lubricity water soluble oil', reorderPoint: 40, active: true },
   { _id: '65d000000000000000000409', name: 'Laser Marker Fiber Lens Cap', sku: 'SP-LZR-02', category: 'machine_spare', unit: 'pair', description: 'Fused silica protective optics', reorderPoint: 4, active: true },
   { _id: '65d000000000000000000410', name: 'Ball Point Pen Blue (Office)', sku: 'STN-PEN-01', category: 'stationery', unit: 'box', description: 'Shopfloor clipboard stationery', reorderPoint: 10, active: true },
+  { _id: '65d000000000000000000411', name: 'Solid Carbide Endmill 12mm 4-Flute', sku: 'TL-EM12-CRB', category: 'toolroom', unit: 'pcs', description: 'AlTiN coated milling cutter for CNC/VMC', reorderPoint: 4, active: true },
 ];
 
 export const DEMO_STOCK = [
@@ -89,6 +90,7 @@ export const DEMO_STOCK = [
   { _id: '65d000000000000000000507', productId: DEMO_PRODUCTS[7], warehouseId: DEMO_WAREHOUSES[3], quantity: 110 },
   { _id: '65d000000000000000000508', productId: DEMO_PRODUCTS[8], warehouseId: DEMO_WAREHOUSES[3], quantity: 2 },
   { _id: '65d000000000000000000509', productId: DEMO_PRODUCTS[9], warehouseId: DEMO_WAREHOUSES[0], quantity: 4 },
+  { _id: '65d000000000000000000510', productId: DEMO_PRODUCTS[10], warehouseId: DEMO_WAREHOUSES[3], quantity: 6 },
 ];
 
 export const DEMO_MOVEMENTS = [

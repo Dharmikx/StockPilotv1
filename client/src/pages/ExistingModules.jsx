@@ -769,21 +769,126 @@ export function SetupOperationsPage({ data, user, busy, submit, request }) {
 export function ToolroomPage({ data, user, busy, submit, request, company = null }) {
   const items = data.toolitems?.items || [], balances = data.toolbalances?.items || [], moves = data.toolmovements?.items || [], regrinds = data.toolregrinds?.items || [];
   const machines = data.machines?.items || [], operators = data.operators?.items || [], suppliers = data.suppliers?.items || [];
+  const products = data.products?.items || [], stocks = data.stock?.items || [];
   const canEdit = STORE_ROLES.includes(user.role), canIssue = canEdit || PROD_ROLES.includes(user.role);
   const [tab, setTab] = useState('stock');
+  const [linkedProdId, setLinkedProdId] = useState('');
+  const [toolCode, setToolCode] = useState('');
+  const [toolName, setToolName] = useState('');
+  const [toolSubCat, setToolSubCat] = useState('endmill');
+  const [toolUnit, setToolUnit] = useState('pcs');
+  const [syncStock, setSyncStock] = useState(true);
+  const [editingTool, setEditingTool] = useState(null);
+
+  const stockByProduct = new Map();
+  for (const s of stocks) {
+    const pid = String(s.productId?._id || s.productId || '');
+    if (pid) stockByProduct.set(pid, (stockByProduct.get(pid) || 0) + Number(s.quantity || 0));
+  }
+  const linkedProductIds = new Set(items.map((t) => String(t.productId?._id || t.productId || '')).filter(Boolean));
+  const toolCategoryProducts = products.filter((p) => {
+    const cat = String(p.category || '').toLowerCase();
+    return (cat === 'toolroom' || cat.includes('tool')) && !linkedProductIds.has(String(p._id));
+  });
+
+  const guessSubCat = (n = '') => {
+    const low = String(n).toLowerCase();
+    if (/insert|cnmg|apmt|ccgt|tnmg|wnmg|mgmn|ser/.test(low)) return 'insert';
+    if (/endmill|end mill/.test(low)) return 'endmill';
+    if (/drill|tap|reamer/.test(low)) return 'drill';
+    if (/chamfer/.test(low)) return 'chamfer';
+    if (/collet|holder|fixture/.test(low)) return 'special';
+    return 'other';
+  };
+
+  const onSelectLinkedProduct = (pid) => {
+    setLinkedProdId(pid);
+    const p = products.find((x) => String(x._id) === String(pid));
+    if (p) {
+      setToolCode(`TL-${String(p.sku || p.name).replace(/[^a-zA-Z0-9-]+/g, '').toUpperCase().slice(0, 20)}`);
+      setToolName(p.name || '');
+      setToolSubCat(guessSubCat(p.name));
+      setToolUnit(p.unit || 'pcs');
+    } else {
+      setToolCode('');
+      setToolName('');
+    }
+  };
+
   const name = (id) => items.find((t) => t._id === String(id))?.name || String(id || '—');
-  const save = (path) => async (e) => {
+  const save = (path, method = 'POST') => async (e) => {
     e.preventDefault();
     const form = e.currentTarget, d = Object.fromEntries(new FormData(form));
-    for (const k of ['quantity', 'sentQuantity', 'diameter', 'reorderPoint']) if (d[k] !== '') d[k] = Number(d[k]); else delete d[k];
-    for (const k of ['machineId', 'operatorId', 'supplierId']) if (!d[k]) delete d[k];
-    if (await submit(path, d)) form.reset();
+    for (const k of ['quantity', 'sentQuantity', 'diameter', 'reorderPoint']) if (d[k] !== '' && d[k] !== undefined) d[k] = Number(d[k]); else delete d[k];
+    for (const k of ['machineId', 'operatorId', 'supplierId', 'productId']) if (!d[k]) delete d[k];
+    if (path === '/toolitems') d.syncCurrentStock = syncStock;
+    if (await submit(path, d, method)) {
+      form.reset();
+      setLinkedProdId('');
+      setToolCode('');
+      setToolName('');
+      setEditingTool(null);
+    }
   };
   const selector = (key, label, arr, getName) => <label>{label}<SearchSelect request={request} name={key} required><option value="">Select {label.toLowerCase()}</option>{arr.map((x) => <option key={x._id} value={x._id}>{getName(x)}</option>)}</SearchSelect></label>;
   return (
     <>
       <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOOLROOM CONTROL</span><h3>Tools &amp; Tackles</h3><p className="muted">Trace purchases, machine issues, worn returns, regrinding and conversions.</p></div></div><div className="tool-tabs">{[['stock', 'Stock & tools'], ['issue', 'Issue / return'], ['regrind', 'Regrinding'], ['history', 'History']].map(([key, title]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{title}</button>)}</div></section>
-      {tab === 'stock' && <>{canEdit && <form className="panel form" onSubmit={save('/toolitems')}><h3>Register tool / insert / special tool</h3><div className="form-grid"><label>Internal tool code<input required name="code" placeholder="TL-EM-001" /></label><label>Tool name<input required name="name" placeholder="Carbide endmill 10mm" /></label><label>Category<SearchSelect request={request} name="category">{['insert', 'endmill', 'drill', 'chamfer', 'special', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}</SearchSelect></label><label>Manufacturer<input name="manufacturer" /></label><label>Manufacturer part code<input name="manufacturerCode" /></label><label>Grade / coating<input name="grade" /></label><label>Diameter (mm)<input name="diameter" type="number" min="0" step="any" /></label><label>Stock unit<SearchSelect request={request} name="unit">{getStockUnits(company, ['edges']).map((u) => <option key={u} value={u}>{u === 'pcs' ? 'Pieces (pcs)' : u === 'edges' ? 'Cutting edges (edges)' : u}</option>)}</SearchSelect></label><label>Reorder point (min stock alert)<input name="reorderPoint" type="number" min="0" defaultValue="5" /></label></div><button className="primary" disabled={busy}><Plus size={16} /> Add tool master</button></form>}<section className="panel"><div className="section-heading"><h3>Tool availability (Ranked by Reorder Urgency)</h3><ExportBar compact company={company} filename="toolroom-stock" title="Toolroom Stock & Reorder Urgency Report" sheetName="ToolStock" headers={['Code', 'Tool Name', 'Category', 'Available', 'Reorder Point', 'Status', 'Issued', 'Worn', 'At Regrinder', 'Scrapped']} rows={[...balances].map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return [b.toolId?.code || '', b.toolId?.name || name(b.toolId), b.toolId?.category || '', b.available || 0, rp, low ? 'REORDER URGENT' : 'OK', b.issued || 0, b.worn || 0, b.atRegrinder || 0, b.scrapped || 0]; })} /></div><div className="tablewrap"><table><thead><tr><th>Tool / code</th><th>Available</th><th>Reorder Pt</th><th>Issued</th><th>Worn</th><th>At regrinder</th><th>Scrapped</th></tr></thead><tbody>{[...balances].sort((a, b) => Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5)) === Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) ? (a.available || 0) - (b.available || 0) : Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) - Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5))).map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return <tr key={b._id} className={low ? 'tool-row-critical' : ''}><td><strong>{b.toolId?.name || name(b.toolId)}</strong> {low && <span className="pill pill-danger">REORDER</span>}<small style={{ display: 'block' }}>{b.toolId?.code} · {b.toolId?.category}</small></td><td className={low ? 'danger num' : 'num'}><strong>{b.available || 0}</strong></td><td className="num">{rp}</td>{['issued', 'worn', 'atRegrinder', 'scrapped'].map((k) => <td className="num" key={k}>{b[k] || 0}</td>)}</tr>; })}</tbody></table></div></section></>}
+      {tab === 'stock' && <>{canEdit && (
+          <form className="panel form" onSubmit={save('/toolitems')}>
+            <h3>Link Purchased Tool Product or Register Tool Specs</h3>
+            <p className="muted" style={{ marginBottom: 10 }}>
+              Only products under <strong>Toolroom Tool</strong> category appear below. Existing Store stock imports automatically, and future PO/PDF receipts credit Toolroom automatically.
+            </p>
+            <div className="form-grid">
+              <label>
+                Purchased Tool Product (Toolroom Category)
+                <SearchSelect request={request} lookup={false} createType="product" createDefaults={{ category: 'toolroom' }} name="productId" value={linkedProdId} onChange={(e) => onSelectLinkedProduct(e.target.value)}>
+                  <option value="">{toolCategoryProducts.length ? '-- Select Purchased Tool Product (Optional) --' : '-- No unlinked Toolroom products (create in Products) --'}</option>
+                  {toolCategoryProducts.map((p) => (
+                    <option key={p._id} value={p._id}>{p.name} · {p.sku} (Store Stock: {stockByProduct.get(String(p._id)) || 0} {p.unit})</option>
+                  ))}
+                </SearchSelect>
+              </label>
+              <label>Internal tool code<input required name="code" value={toolCode} onChange={(e) => setToolCode(e.target.value)} placeholder="TL-EM-001" /></label>
+              <label>Tool name<input required name="name" value={toolName} onChange={(e) => setToolName(e.target.value)} placeholder="Carbide endmill 10mm" /></label>
+              <label>Tool sub-category<SearchSelect request={request} name="category" value={toolSubCat} onChange={(e) => setToolSubCat(e.target.value)}>{['insert', 'endmill', 'drill', 'chamfer', 'special', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}</SearchSelect></label>
+              <label>Grade<input name="grade" placeholder="e.g. GC4325 / KCPM15" /></label>
+              <label>Coating<input name="coating" placeholder="e.g. TiAlN / AlTiN / CVD" /></label>
+              <label>Manufacturer<input name="manufacturer" placeholder="e.g. Sandvik / Kennametal" /></label>
+              <label>Manufacturer part code<input name="manufacturerCode" /></label>
+              <label>Preferred Supplier<SearchSelect request={request} name="supplierId"><option value="">-- Optional Supplier --</option>{suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</SearchSelect></label>
+              <label>Diameter (mm)<input name="diameter" type="number" min="0" step="any" /></label>
+              <label>Stock unit<SearchSelect request={request} name="unit" value={toolUnit} onChange={(e) => setToolUnit(e.target.value)}>{getStockUnits(company, ['edges']).map((u) => <option key={u} value={u}>{u === 'pcs' ? 'Pieces (pcs)' : u === 'edges' ? 'Cutting edges (edges)' : u}</option>)}</SearchSelect></label>
+              <label>Reorder point (min alert)<input name="reorderPoint" type="number" min="0" defaultValue="5" /></label>
+            </div>
+            {linkedProdId && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 13 }}>
+                <input type="checkbox" style={{ width: 16, minHeight: 16 }} checked={syncStock} onChange={(e) => setSyncStock(e.target.checked)} />
+                Import current Store stock ({stockByProduct.get(String(linkedProdId)) || 0} {toolUnit}) directly into Toolroom Available balance
+              </label>
+            )}
+            <button className="primary" disabled={busy}><Plus size={16} /> Save &amp; Link Tool</button>
+          </form>
+        )}
+        {editingTool && canEdit && (
+          <form className="panel form" onSubmit={save(`/toolitems/${editingTool._id}`, 'PATCH')}>
+            <div className="section-heading">
+              <h3>Edit Toolroom Specs: {editingTool.name}</h3>
+              <button type="button" className="small" onClick={() => setEditingTool(null)}>Close</button>
+            </div>
+            <div className="form-grid">
+              <label>Internal tool code<input required name="code" defaultValue={editingTool.code} /></label>
+              <label>Tool sub-category<select name="category" defaultValue={editingTool.category}>{['insert', 'endmill', 'drill', 'chamfer', 'special', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+              <label>Grade<input name="grade" defaultValue={editingTool.grade || ''} /></label>
+              <label>Coating<input name="coating" defaultValue={editingTool.coating || ''} /></label>
+              <label>Manufacturer<input name="manufacturer" defaultValue={editingTool.manufacturer || ''} /></label>
+              <label>Preferred Supplier<select name="supplierId" defaultValue={editingTool.supplierId?._id || editingTool.supplierId || ''}><option value="">-- Optional --</option>{suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</select></label>
+              <label>Reorder point<input name="reorderPoint" type="number" min="0" defaultValue={editingTool.reorderPoint ?? 5} /></label>
+            </div>
+            <button className="primary" disabled={busy}>Update Tool Specs</button>
+          </form>
+        )}<section className="panel"><div className="section-heading"><h3>Tool availability (Ranked by Reorder Urgency)</h3><ExportBar compact company={company} filename="toolroom-stock" title="Toolroom Stock & Reorder Urgency Report" sheetName="ToolStock" headers={['Code', 'Tool Name', 'Category', 'Available', 'Reorder Point', 'Status', 'Issued', 'Worn', 'At Regrinder', 'Scrapped']} rows={[...balances].map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return [b.toolId?.code || '', b.toolId?.name || name(b.toolId), b.toolId?.category || '', b.available || 0, rp, low ? 'REORDER URGENT' : 'OK', b.issued || 0, b.worn || 0, b.atRegrinder || 0, b.scrapped || 0]; })} /></div><div className="tablewrap"><table><thead><tr><th>Tool / code / specs</th><th>Available</th><th>Reorder Pt</th><th>Issued</th><th>Worn</th><th>At regrinder</th><th>Scrapped</th>{canEdit && <th>Specs</th>}</tr></thead><tbody>{[...balances].sort((a, b) => Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5)) === Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) ? (a.available || 0) - (b.available || 0) : Number((b.available || 0) <= (b.toolId?.reorderPoint ?? 5)) - Number((a.available || 0) <= (a.toolId?.reorderPoint ?? 5))).map((b) => { const rp = b.toolId?.reorderPoint ?? 5; const low = (b.available || 0) <= rp; return <tr key={b._id} className={low ? 'tool-row-critical' : ''}><td><strong>{b.toolId?.name || name(b.toolId)}</strong> {low && <span className="pill pill-danger">REORDER</span>} {b.toolId?.productId?.sku && <span className="pill">SKU: {b.toolId.productId.sku}</span>}<small style={{ display: 'block' }}>{b.toolId?.code} · {b.toolId?.category}{b.toolId?.grade ? ` · Grade: ${b.toolId.grade}` : ''}{b.toolId?.coating ? ` · Coating: ${b.toolId.coating}` : ''}{b.toolId?.supplierId?.name ? ` · Supplier: ${b.toolId.supplierId.name}` : ''}</small></td><td className={low ? 'danger num' : 'num'}><strong>{b.available || 0}</strong></td><td className="num">{rp}</td>{['issued', 'worn', 'atRegrinder', 'scrapped'].map((k) => <td className="num" key={k}>{b[k] || 0}</td>)}{canEdit && <td>{b.toolId?._id && <button type="button" className="small" onClick={() => setEditingTool(b.toolId)}>Edit</button>}</td>}</tr>; })}</tbody></table></div></section></>}
       {tab === 'issue' && canIssue && <form className="panel form" onSubmit={save('/toolmovements')}><h3>Purchase / issue / return / scrap</h3><div className="form-grid">{selector('toolId', 'Tool', items, (x) => `${x.code} · ${x.name}`)}<label>Transaction<SearchSelect request={request} name="type"><option value="purchase">Purchase / stock received</option><option value="issue">Issue to machine/operator</option><option value="return_usable">Return unused/usable</option><option value="return_worn">Return worn for regrinding</option><option value="scrap">Scrap worn tool</option></SearchSelect></label><label>Quantity<input type="number" min="1" required name="quantity" /></label><label>Machine<SearchSelect request={request} name="machineId"><option value="">Select when issuing/returning</option>{machines.map((x) => <option value={x._id} key={x._id}>{x.code} · {x.name}</option>)}</SearchSelect></label><label>Operator<SearchSelect request={request} name="operatorId"><option value="">Select when issuing/returning</option>{operators.map((x) => <option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Shift<SearchSelect request={request} name="shift"><option value="">Select shift</option>{['Day', 'Night', 'A', 'B', 'C'].map((x) => <option key={x}>{x}</option>)}</SearchSelect></label><label>Reference / bill<input name="reference" /></label><label>Notes<input name="notes" /></label></div><button className="primary" disabled={busy}>Record tool movement</button></form>}
       {tab === 'regrind' && <>{canEdit && <form className="panel form" onSubmit={save('/toolregrinds')}><h3>Send collected worn tools for regrinding</h3><div className="form-grid">{selector('toolId', 'Tool', items.filter((x) => ['endmill', 'drill', 'chamfer', 'special'].includes(x.category)), (x) => `${x.code} · ${x.name}`)}<label>Regrind batch reference<input name="reference" required placeholder="RG-2026-001" /></label><label>Send quantity<input type="number" name="sentQuantity" min="1" required /></label><label>Vendor<SearchSelect request={request} name="supplierId"><option value="">Not assigned</option>{suppliers.map((x) => <option value={x._id} key={x._id}>{x.name}</option>)}</SearchSelect></label><label>Notes<input name="notes" /></label></div><button className="primary" disabled={busy}>Send to regrinder</button></form>}<section className="panel"><h3>Regrind batches</h3><div className="tablewrap"><table><thead><tr><th>Batch</th><th>Tool</th><th>Sent</th><th>Recovered</th><th>Converted</th><th>Scrapped</th><th>Status</th><th>Action</th></tr></thead><tbody>{regrinds.map((r) => <tr key={r._id}><td>{r.reference}</td><td>{name(r.toolId)}</td><td>{r.sentQuantity}</td><td>{r.receivedQuantity}</td><td>{r.convertedQuantity}</td><td>{r.scrappedQuantity}</td><td>{r.status}</td><td>{canEdit && r.status !== 'closed' && <button className="small" onClick={async () => { const recovered = window.prompt('Recovered as original tool (qty)', '0'); if (recovered === null) return; const scrapped = window.prompt('Unrecoverable / scrap (qty)', '0'); if (scrapped === null) return; const converted = window.prompt('Converted to another tool type (qty)', '0'); if (converted === null) return; const target = Number(converted) > 0 ? window.prompt('Target tool ID from Tool Master') : ''; if (Number(converted) > 0 && !target) return; await submit(`/toolregrinds/${r._id}/resolve`, { recovered: Number(recovered), scrapped: Number(scrapped), converted: Number(converted), convertedToolId: target || undefined, notes: 'Vendor regrind disposition' }); }}>Record outcome</button>}</td></tr>)}</tbody></table></div></section></>}
       {tab === 'history' && <section className="panel"><div className="section-heading"><h3>Tool custody and movement history</h3><ExportBar compact company={company} filename="toolroom-movements" title="Toolroom Custody & Movement History" sheetName="ToolHistory" headers={['Date', 'Tool', 'Action', 'Qty', 'Machine', 'Operator', 'Shift', 'Reference']} rows={moves.map((x) => [date(x.createdAt), name(x.toolId), x.type, x.quantity, machines.find((m) => m._id === x.machineId)?.code || '', operators.find((o) => o._id === x.operatorId)?.name || '', x.shift || '', x.reference || ''])} /></div><div className="tablewrap"><table><thead><tr><th>Date</th><th>Tool</th><th>Action</th><th>Qty</th><th>Machine</th><th>Operator</th><th>Shift</th><th>Reference</th></tr></thead><tbody>{moves.map((x) => <tr key={x._id}><td>{date(x.createdAt)}</td><td>{name(x.toolId)}</td><td>{x.type}</td><td>{x.quantity}</td><td>{machines.find((m) => m._id === x.machineId)?.code || '—'}</td><td>{operators.find((o) => o._id === x.operatorId)?.name || '—'}</td><td>{x.shift || '—'}</td><td>{x.reference || '—'}</td></tr>)}</tbody></table></div></section>}

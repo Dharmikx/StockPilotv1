@@ -3,6 +3,7 @@ export const DEFAULT_ITEM_CATEGORIES = {
   customer_owned: 'Customer-supplied material / component',
   manufactured: 'In-house manufactured product',
   raw_material: 'Raw material',
+  toolroom: 'Toolroom Tool (Insert / Endmill / Drill / Special)',
   stationery: 'Office stationery',
   machine_spare: 'Machine spare / equipment part',
   consumable: 'Consumable',

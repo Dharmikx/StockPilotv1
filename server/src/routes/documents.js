@@ -25,6 +25,7 @@ import {
 import { permit } from '../middleware/auth.js';
 import { asyncRoute, bad } from '../lib/errors.js';
 import { owned, moveStock, transaction, validId } from '../lib/operations.js';
+import { syncPurchaseToToolroom } from '../lib/toolSync.js';
 import { roundMoney, computeItemInvoice, ensureTallyDefaults, syncSinglePartyLedger } from '../lib/accounting.js';
 import { getOrgVersion, cacheGet, cacheSet, invalidateOrg } from '../lib/cache.js';
 import { isCloudinaryConfigured, uploadBufferToCloudinary, deleteFromCloudinary } from '../lib/cloudinary.js';
@@ -716,6 +717,15 @@ router.post(
                   warehouseId: d.warehouseId,
                   delta: intQty,
                   type: 'receipt',
+                  reference: `PDF:${voucher.voucherNumber}`,
+                  actorId: req.user.id,
+                  session,
+                });
+                await syncPurchaseToToolroom({
+                  organizationId,
+                  productId: it.productId,
+                  quantity: intQty,
+                  supplierId: supplierDoc?._id || null,
                   reference: `PDF:${voucher.voucherNumber}`,
                   actorId: req.user.id,
                   session,
