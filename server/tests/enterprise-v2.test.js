@@ -15,7 +15,13 @@ import {
 import { checkRosterConflict, detectAttendanceFlags, runPrePayrollChecks } from '../src/modules/hr-v2/routes.js';
 import { classifyOwnerQuestionIntent } from '../src/modules/owner-v2/routes.js';
 import { computeOrder360Costing } from '../src/modules/owner-v2/order360.service.js';
-import { isToolroomCategory, inferToolSubCategory } from '../src/lib/toolSync.js';
+import {
+  isToolroomCategory,
+  inferToolSubCategory,
+  syncProductToToolroom,
+  ensureProductForToolItem,
+} from '../src/lib/toolSync.js';
+import { ManufacturingBOM } from '../src/models/index.js';
 
 test('Quality v2: reading tolerance check flags out-of-range dimensions & repeat defects (3+ in 7d)', () => {
   const evalOut = evaluateInspectionReadings([
@@ -190,4 +196,7 @@ test('ToolSync: filters toolroom product category & infers insert/endmill/drill 
   assert.equal(inferToolSubCategory('CNMG 120408 Turning Insert'), 'insert');
   assert.equal(inferToolSubCategory('8.5mm Thru Coolant Drill'), 'drill');
   assert.equal(inferToolSubCategory('ER32 Collet 10mm'), 'special');
+  assert.equal(typeof syncProductToToolroom, 'function');
+  assert.equal(typeof ensureProductForToolItem, 'function');
+  assert.ok(ManufacturingBOM.schema.path('operations'));
 });

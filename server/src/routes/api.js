@@ -7,7 +7,7 @@ import {Organization,User,Warehouse,Supplier,Product,Stock,Movement,PurchaseOrde
 import {auth,permit,permitCreate,invalidateAuthCache} from '../middleware/auth.js';
 import {asyncRoute,bad} from '../lib/errors.js';
 import {owned,moveStock,transaction,validId} from '../lib/operations.js';
-import {syncPurchaseToToolroom,inferToolSubCategory} from '../lib/toolSync.js';
+import {syncPurchaseToToolroom,syncProductToToolroom,ensureProductForToolItem,isToolroomCategory,inferToolSubCategory} from '../lib/toolSync.js';
 import {orderTotal} from '../lib/stock.js';
 import {splitQuantities,dispatchable} from '../lib/quality.js';
 import {issueEmailToken,consumeEmailToken} from '../lib/mail.js';
@@ -258,8 +258,8 @@ router.post('/warehouses',permit('owner','admin','store_user'),asyncRoute(async(
 router.get('/suppliers',list(Supplier));
 router.post('/suppliers',asyncRoute(async(req,res,next)=>{if(['owner','admin','store_user','finance_manager','accountant'].includes(req.user.role)||req.user.permissions?.canCreateSupplier===true)return next();return next(Object.assign(new Error('Permission denied'),{status:403}))}),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,email:z.union([z.string().email(),z.literal('')]).default(''),phone:z.string().max(30).default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const doc=await Supplier.create({...d,organizationId:org(req)});await syncSinglePartyLedger(org(req),doc,'supplier',{AccountGroup,Ledger,Currency,CostCategory,CostCentre}).catch(()=>{});res.status(201).json(doc)}));
 router.get('/products',list(Product));
-router.post('/products',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,sku:text,unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),category:z.string().trim().min(1).max(60).default('unclassified'),description:z.string().max(500).default(''),reorderPoint:z.number().int().min(0).default(10)}),req.body);res.status(201).json(await Product.create({...d,organizationId:org(req)}))}));
-router.patch('/products/:id',permit('owner','admin','store_user','store_supervisor','store_manager'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text.optional(),category:z.string().trim().min(1).max(60).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).optional(),reorderPoint:z.number().int().min(0).optional(),active:z.boolean().optional()}).strict(),req.body);const doc=await Product.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});if(!doc)bad('Product not found',404);res.json(doc)}));
+router.post('/products',permitCreate('canCreateProduct'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,sku:text,unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),category:z.string().trim().min(1).max(60).default('unclassified'),description:z.string().max(500).default(''),reorderPoint:z.number().int().min(0).default(10)}),req.body);const doc=await Product.create({...d,organizationId:org(req)});if(isToolroomCategory(doc.category))await syncProductToToolroom({product:doc,actorId:req.user.id});res.status(201).json(doc)}));
+router.patch('/products/:id',permit('owner','admin','store_user','store_supervisor','store_manager'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text.optional(),category:z.string().trim().min(1).max(60).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).optional(),reorderPoint:z.number().int().min(0).optional(),active:z.boolean().optional()}).strict(),req.body);const doc=await Product.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});if(!doc)bad('Product not found',404);if(isToolroomCategory(doc.category))await syncProductToToolroom({product:doc,actorId:req.user.id});res.json(doc)}));
 router.get('/stock',asyncRoute(async(req,res)=>{const rows=await Stock.find({organizationId:org(req)}).populate('productId','name sku unit reorderPoint').populate('warehouseId','name code').sort({updatedAt:-1}).limit(500);res.json({items:rows})}));
 router.get('/movements',asyncRoute(async(req,res)=>{const rows=await Movement.find({organizationId:org(req)}).populate('productId','name sku').populate('warehouseId','name code').sort({createdAt:-1}).limit(100);res.json({items:rows})}));
 router.post('/stock/adjust',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
@@ -349,7 +349,8 @@ router.post('/manufacturingboms',permit('owner','admin','production_user'),async
   notes:z.string().max(300).default('')
  });
  const resource=z.object({
-  toolId:id.optional(),
+  productId:id.optional().nullable(),
+  toolId:id.optional().nullable(),
   name:text,
   quantity:z.number().nonnegative(),
   kind:z.enum(['insert','endmill','drill','collet','holder','fixture','gauge','packing','tool','consumable','other']).default('insert'),
@@ -367,7 +368,7 @@ router.post('/manufacturingboms',permit('owner','admin','production_user'),async
  });
  const d=parse(z.object({productId:id,revision:text,materials:z.array(material).default([]),operations:z.array(operation).min(1),notes:z.string().max(1000).default('')}),req.body);
  await Promise.all([
-  batchOwned(Product,[d.productId,...d.materials.map(m=>m.productId)],org(req)),
+  batchOwned(Product,[d.productId,...d.materials.map(m=>m.productId),...d.operations.flatMap(op=>op.resources.map(r=>r.productId))],org(req)),
   batchOwned(Supplier,d.materials.map(m=>m.supplierId),org(req)),
   batchOwned(Machine,d.operations.map(op=>op.machineId),org(req)),
   batchOwned(ToolItem,d.operations.flatMap(op=>op.resources.map(r=>r.toolId)),org(req))
@@ -379,13 +380,20 @@ router.get('/manufacturingboms/:id/requirements',asyncRoute(async(req,res)=>{
  const quantity=Number(req.query.quantity);
  if(!Number.isInteger(quantity)||quantity<=0||quantity>10000000)bad('Valid order quantity required',422);
  const matIds=bom.materials.map(m=>m.productId);
+ const resProdIds=bom.operations.flatMap(op=>(op.resources||[]).map(r=>r.productId).filter(Boolean));
+ const uniqueProdIds=[...new Map([...matIds,...resProdIds].filter(Boolean).map(p=>[String(p),p])).values()];
  const toolIds=bom.operations.flatMap(op=>(op.resources||[]).map(r=>r.toolId).filter(Boolean));
- const [stocks,toolBalances]=await Promise.all([
-  matIds.length?Stock.aggregate([{$match:{organizationId:bom.organizationId,productId:{$in:matIds}}},{$group:{_id:'$productId',available:{$sum:'$quantity'}}}]):[],
+ const [stocks,linkedTools,legacyBalances]=await Promise.all([
+  uniqueProdIds.length?Stock.aggregate([{$match:{organizationId:bom.organizationId,productId:{$in:uniqueProdIds}}},{$group:{_id:'$productId',available:{$sum:'$quantity'}}}]):[],
+  resProdIds.length?ToolItem.find({organizationId:bom.organizationId,productId:{$in:resProdIds}}).select('_id productId').lean():[],
   toolIds.length?ToolBalance.find({organizationId:bom.organizationId,toolId:{$in:toolIds}}).lean():[]
  ]);
+ const linkedToolIds=linkedTools.map(t=>t._id);
+ const linkedBalances=linkedToolIds.length?await ToolBalance.find({organizationId:bom.organizationId,toolId:{$in:linkedToolIds}}).lean():[];
  const stockMap=new Map(stocks.map(s=>[String(s._id),s.available]));
- const toolMap=new Map(toolBalances.map(t=>[String(t.toolId),t.available||0]));
+ const toolMap=new Map(legacyBalances.map(t=>[String(t.toolId),t.available||0]));
+ const balByToolId=new Map(linkedBalances.map(b=>[String(b.toolId),b.available||0]));
+ const toolAvailByProd=new Map(linkedTools.map(t=>[String(t.productId),balByToolId.get(String(t._id))??0]));
  const requirements=bom.materials.map(m=>{
   const required=Math.ceil(m.quantityPerUnit*quantity*(1+(m.wastagePercent||0)/100)*1000)/1000;
   const available=stockMap.get(String(m.productId))||0;
@@ -393,8 +401,14 @@ router.get('/manufacturingboms/:id/requirements',asyncRoute(async(req,res)=>{
  });
  const toolRequirements=bom.operations.flatMap(op=>(op.resources||[]).map(r=>{
   const estWear=r.toolLifeQty>0?Math.ceil(quantity/r.toolLifeQty)*Number(r.quantity||1):Number(r.quantity||1);
-  const available=r.toolId?(toolMap.get(String(r.toolId))??0):null;
-  return {operationName:op.name,kind:r.kind,name:r.name,toolId:r.toolId||null,perSetupQty:r.quantity,toolLifeQty:r.toolLifeQty||0,required:estWear,available,shortage:available==null?null:Math.max(0,estWear-available)};
+  let available=null;
+  if(r.productId){
+   const pid=String(r.productId);
+   available=toolAvailByProd.has(pid)?toolAvailByProd.get(pid):(stockMap.get(pid)??0);
+  }else if(r.toolId){
+   available=toolMap.get(String(r.toolId))??0;
+  }
+  return {operationName:op.name,kind:r.kind,name:r.name,productId:r.productId||null,perSetupQty:r.quantity,toolLifeQty:r.toolLifeQty||0,required:estWear,available,shortage:available==null?null:Math.max(0,estWear-available)};
  }));
  res.json({bomId:bom.id,quantity,requirements,toolRequirements,operations:bom.operations});
 }));
@@ -970,16 +984,34 @@ router.get('/toolregrinds',list(ToolRegrindBatch));
 router.post('/toolitems',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({productId:id.optional().nullable(),supplierId:id.optional().nullable(),syncCurrentStock:z.boolean().optional().default(true),code:text,name:text,category:z.enum(['insert','endmill','drill','chamfer','special','other']),manufacturer:z.string().default(''),manufacturerCode:z.string().default(''),grade:z.string().default(''),coating:z.string().default(''),diameter:z.number().min(0).optional(),unit:z.string().trim().toLowerCase().min(1).max(24).default('pcs'),reorderPoint:z.number().int().min(0).default(5),notes:z.string().default('')}),req.body);
  const created=await transaction(async session=>{
-  let linkedProd=null;
-  if(d.productId){
-   linkedProd=await owned(Product,d.productId,org(req),session);
-   const dup=await ToolItem.findOne({organizationId:org(req),productId:linkedProd._id}).session(session).lean();
-   if(dup)bad(`Product ${linkedProd.sku} is already linked to Tool ${dup.code}`,409);
-  }
   if(d.supplierId)await owned(Supplier,d.supplierId,org(req),session);
-  const [tool]=await ToolItem.create([{...d,productId:linkedProd?linkedProd._id:null,supplierId:d.supplierId||null,name:d.name||linkedProd?.name,category:d.category||inferToolSubCategory(d.name||linkedProd?.name),unit:d.unit||linkedProd?.unit||'pcs',organizationId:org(req)}],{session});
+  let linkedProd=d.productId
+   ?await owned(Product,d.productId,org(req),session)
+   :await ensureProductForToolItem({organizationId:org(req),data:d,session});
+  const existingTool=await ToolItem.findOne({organizationId:org(req),productId:linkedProd._id}).session(session);
+  if(existingTool){
+   const specPatch={
+    code:d.code,
+    name:d.name||linkedProd.name,
+    category:d.category||inferToolSubCategory(d.name||linkedProd.name),
+    supplierId:d.supplierId||null,
+    manufacturer:d.manufacturer,
+    manufacturerCode:d.manufacturerCode,
+    grade:d.grade,
+    coating:d.coating,
+    ...(d.diameter!==undefined?{diameter:d.diameter}:{}),
+    unit:d.unit||linkedProd.unit||'pcs',
+    reorderPoint:d.reorderPoint,
+    notes:d.notes
+   };
+   const updatedTool=await ToolItem.findOneAndUpdate({_id:existingTool._id,organizationId:org(req)},{$set:specPatch},{new:true,runValidators:true,session});
+   await Product.updateOne({_id:linkedProd._id,organizationId:org(req)},{$set:{name:updatedTool.name,unit:updatedTool.unit,reorderPoint:updatedTool.reorderPoint}},{session});
+   await ToolBalance.updateOne({organizationId:org(req),toolId:updatedTool._id},{$setOnInsert:{organizationId:org(req),toolId:updatedTool._id,available:0}},{upsert:true,session});
+   return updatedTool;
+  }
+  const [tool]=await ToolItem.create([{...d,productId:linkedProd._id,supplierId:d.supplierId||null,name:d.name||linkedProd.name,category:d.category||inferToolSubCategory(d.name||linkedProd.name),unit:d.unit||linkedProd.unit||'pcs',organizationId:org(req)}],{session});
   let initAvail=0;
-  if(linkedProd&&d.syncCurrentStock!==false){
+  if(d.syncCurrentStock!==false){
    const agg=await Stock.aggregate([{$match:{organizationId:linkedProd.organizationId,productId:linkedProd._id}},{$group:{_id:null,qty:{$sum:'$quantity'}}}]).session(session);
    initAvail=Math.max(0,Math.round(Number(agg[0]?.qty||0)));
   }
@@ -992,10 +1024,17 @@ router.post('/toolitems',permit('owner','admin','store_user'),asyncRoute(async(r
  res.status(201).json(created);
 }));
 router.patch('/toolitems/:id',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({code:text.optional(),name:text.optional(),category:z.enum(['insert','endmill','drill','chamfer','special','other']).optional(),manufacturer:z.string().optional(),manufacturerCode:z.string().optional(),grade:z.string().optional(),coating:z.string().optional(),diameter:z.number().min(0).nullable().optional(),supplierId:id.nullable().optional(),reorderPoint:z.number().int().min(0).optional(),notes:z.string().optional()}).strict(),req.body);
+ const d=parse(z.object({code:text.optional(),name:text.optional(),category:z.enum(['insert','endmill','drill','chamfer','special','other']).optional(),manufacturer:z.string().optional(),manufacturerCode:z.string().optional(),grade:z.string().optional(),coating:z.string().optional(),diameter:z.number().min(0).nullable().optional(),supplierId:id.nullable().optional(),unit:z.string().trim().toLowerCase().min(1).max(24).optional(),reorderPoint:z.number().int().min(0).optional(),notes:z.string().optional()}).strict(),req.body);
  if(d.supplierId)await owned(Supplier,d.supplierId,org(req));
  const updated=await ToolItem.findOneAndUpdate({_id:req.params.id,organizationId:org(req)},{$set:d},{new:true,runValidators:true});
  if(!updated)bad('Tool item not found',404);
+ if(updated.productId&&(d.name!==undefined||d.unit!==undefined||d.reorderPoint!==undefined)){
+  const prodPatch={};
+  if(d.name!==undefined)prodPatch.name=updated.name;
+  if(d.unit!==undefined)prodPatch.unit=updated.unit;
+  if(d.reorderPoint!==undefined)prodPatch.reorderPoint=updated.reorderPoint;
+  await Product.updateOne({_id:updated.productId,organizationId:org(req)},{$set:prodPatch});
+ }
  res.json(updated);
 }));
 const toolChanges={purchase:['available',1],issue:['available',-1,'issued',1],return_usable:['issued',-1,'available',1],return_worn:['issued',-1,'worn',1],scrap:['worn',-1,'scrapped',1]};

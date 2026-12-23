@@ -123,6 +123,7 @@ const bomMaterial=new Schema({
   notes:{type:String,default:''}
 },{_id:false});
 const bomResource=new Schema({
+  productId:{type:Schema.Types.ObjectId,ref:'Product',default:null},
   toolId:{type:Schema.Types.ObjectId,ref:'ToolItem',default:null},
   name:str,
   quantity:{type:Number,min:0,required:true},

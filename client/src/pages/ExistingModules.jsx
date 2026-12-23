@@ -785,10 +785,15 @@ export function ToolroomPage({ data, user, busy, submit, request, company = null
     const pid = String(s.productId?._id || s.productId || '');
     if (pid) stockByProduct.set(pid, (stockByProduct.get(pid) || 0) + Number(s.quantity || 0));
   }
-  const linkedProductIds = new Set(items.map((t) => String(t.productId?._id || t.productId || '')).filter(Boolean));
+  const toolByProductId = new Map();
+  for (const t of items) {
+    const pid = String(t.productId?._id || t.productId || '');
+    if (pid) toolByProductId.set(pid, t);
+  }
+  const balByToolId = new Map(balances.map((b) => [String(b.toolId?._id || b.toolId || ''), b]));
   const toolCategoryProducts = products.filter((p) => {
     const cat = String(p.category || '').toLowerCase();
-    return (cat === 'toolroom' || cat.includes('tool')) && !linkedProductIds.has(String(p._id));
+    return cat === 'toolroom' || cat.includes('tool');
   });
 
   const guessSubCat = (n = '') => {
@@ -804,7 +809,13 @@ export function ToolroomPage({ data, user, busy, submit, request, company = null
   const onSelectLinkedProduct = (pid) => {
     setLinkedProdId(pid);
     const p = products.find((x) => String(x._id) === String(pid));
-    if (p) {
+    const existing = toolByProductId.get(String(pid));
+    if (existing) {
+      setToolCode(existing.code || '');
+      setToolName(existing.name || p?.name || '');
+      setToolSubCat(existing.category || guessSubCat(p?.name));
+      setToolUnit(existing.unit || p?.unit || 'pcs');
+    } else if (p) {
       setToolCode(`TL-${String(p.sku || p.name).replace(/[^a-zA-Z0-9-]+/g, '').toUpperCase().slice(0, 20)}`);
       setToolName(p.name || '');
       setToolSubCat(guessSubCat(p.name));
@@ -833,21 +844,27 @@ export function ToolroomPage({ data, user, busy, submit, request, company = null
   const selector = (key, label, arr, getName) => <label>{label}<SearchSelect request={request} name={key} required><option value="">Select {label.toLowerCase()}</option>{arr.map((x) => <option key={x._id} value={x._id}>{getName(x)}</option>)}</SearchSelect></label>;
   return (
     <>
-      <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOOLROOM CONTROL</span><h3>Tools &amp; Tackles</h3><p className="muted">Trace purchases, machine issues, worn returns, regrinding and conversions.</p></div></div><div className="tool-tabs">{[['stock', 'Stock & tools'], ['issue', 'Issue / return'], ['regrind', 'Regrinding'], ['history', 'History']].map(([key, title]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{title}</button>)}</div></section>
+      <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOOLROOM CONTROL</span><h3>Tools &amp; Tackles</h3><p className="muted">Unified with Products (`Toolroom Tool` category). Purchase receipts credit Toolroom automatically.</p></div></div><div className="tool-tabs">{[['stock', 'Stock & tools'], ['issue', 'Issue / return'], ['regrind', 'Regrinding'], ['history', 'History']].map(([key, title]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{title}</button>)}</div></section>
       {tab === 'stock' && <>{canEdit && (
           <form className="panel form" onSubmit={save('/toolitems')}>
-            <h3>Link Purchased Tool Product or Register Tool Specs</h3>
+            <h3>Register New Tool (Syncs to Products) or Set Specs for Tool Product</h3>
             <p className="muted" style={{ marginBottom: 10 }}>
-              Only products under <strong>Toolroom Tool</strong> category appear below. Existing Store stock imports automatically, and future PO/PDF receipts credit Toolroom automatically.
+              Every item added under <strong>Toolroom Tool</strong> in Products appears in Toolroom automatically, and every tool registered here also appears in Products.
             </p>
             <div className="form-grid">
               <label>
-                Purchased Tool Product (Toolroom Category)
+                Unified Product (Toolroom Category)
                 <SearchSelect request={request} lookup={false} createType="product" createDefaults={{ category: 'toolroom' }} name="productId" value={linkedProdId} onChange={(e) => onSelectLinkedProduct(e.target.value)}>
-                  <option value="">{toolCategoryProducts.length ? '-- Select Purchased Tool Product (Optional) --' : '-- No unlinked Toolroom products (create in Products) --'}</option>
-                  {toolCategoryProducts.map((p) => (
-                    <option key={p._id} value={p._id}>{p.name} · {p.sku} (Store Stock: {stockByProduct.get(String(p._id)) || 0} {p.unit})</option>
-                  ))}
+                  <option value="">{toolCategoryProducts.length ? '-- Create New Tool Product OR Pick Existing --' : '-- Create New Tool (auto-adds to Products) --'}</option>
+                  {toolCategoryProducts.map((p) => {
+                    const synced = toolByProductId.get(String(p._id));
+                    const avail = synced ? (balByToolId.get(String(synced._id))?.available ?? 0) : (stockByProduct.get(String(p._id)) || 0);
+                    return (
+                      <option key={p._id} value={p._id}>
+                        {p.name} · {p.sku} ({synced ? `${synced.code} · Avail: ${avail}` : `Store: ${avail}`} {p.unit})
+                      </option>
+                    );
+                  })}
                 </SearchSelect>
               </label>
               <label>Internal tool code<input required name="code" value={toolCode} onChange={(e) => setToolCode(e.target.value)} placeholder="TL-EM-001" /></label>

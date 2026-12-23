@@ -199,6 +199,36 @@ export function createDemoRequest(onWriteBlocked) {
       return listResp(simpleCollections[rawPath], q);
     }
 
+    if (rawPath.startsWith('/manufacturingboms/') && rawPath.endsWith('/requirements')) {
+      const bomId = rawPath.split('/')[2];
+      const bom = DEMO_BOMS.find((b) => b._id === bomId) || DEMO_BOMS[0];
+      const quantity = Math.max(1, Number(params.get('quantity') || 100));
+      const stockMap = new Map();
+      for (const s of DEMO_STOCK) {
+        const pid = String(s.productId?._id || s.productId);
+        stockMap.set(pid, (stockMap.get(pid) || 0) + Number(s.quantity || 0));
+      }
+      const toolAvailMap = new Map();
+      for (const b of DEMO_TOOL_BALANCES) {
+        const pid = String(b.toolId?.productId?._id || b.toolId?.productId || '');
+        if (pid) toolAvailMap.set(pid, b.available || 0);
+      }
+      const requirements = (bom.materials || []).map((m) => {
+        const required = Math.ceil(m.quantityPerUnit * quantity * (1 + (m.wastagePercent || 0) / 100) * 1000) / 1000;
+        const available = stockMap.get(String(m.productId)) || 0;
+        return { productId: m.productId, role: m.role || 'raw_material', unit: m.unit || 'pcs', required, available, shortage: Math.max(0, required - available), supplierId: m.supplierId || null };
+      });
+      const toolRequirements = (bom.operations || []).flatMap((op) =>
+        (op.resources || []).map((r) => {
+          const estWear = r.toolLifeQty > 0 ? Math.ceil(quantity / r.toolLifeQty) * Number(r.quantity || 1) : Number(r.quantity || 1);
+          const pid = r.productId ? String(r.productId) : null;
+          const available = pid ? (toolAvailMap.has(pid) ? toolAvailMap.get(pid) : (stockMap.get(pid) ?? 0)) : null;
+          return { operationName: op.name, kind: r.kind, name: r.name, productId: pid, perSetupQty: r.quantity, toolLifeQty: r.toolLifeQty || 0, required: estWear, available, shortage: available == null ? null : Math.max(0, estWear - available) };
+        }),
+      );
+      return { bomId: bom._id, quantity, requirements, toolRequirements, operations: bom.operations };
+    }
+
     if (rawPath === '/dispatch-readiness') {
       return {
         items: DEMO_BATCHES.map((b) => ({

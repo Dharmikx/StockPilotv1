@@ -77,7 +77,10 @@ export const DEMO_PRODUCTS = [
   { _id: '65d000000000000000000408', name: 'Semi-Synthetic CNC Coolant', sku: 'CONS-COOL-20', category: 'consumable', unit: 'liter', description: 'High-lubricity water soluble oil', reorderPoint: 40, active: true },
   { _id: '65d000000000000000000409', name: 'Laser Marker Fiber Lens Cap', sku: 'SP-LZR-02', category: 'machine_spare', unit: 'pair', description: 'Fused silica protective optics', reorderPoint: 4, active: true },
   { _id: '65d000000000000000000410', name: 'Ball Point Pen Blue (Office)', sku: 'STN-PEN-01', category: 'stationery', unit: 'box', description: 'Shopfloor clipboard stationery', reorderPoint: 10, active: true },
-  { _id: '65d000000000000000000411', name: 'Solid Carbide Endmill 12mm 4-Flute', sku: 'TL-EM12-CRB', category: 'toolroom', unit: 'pcs', description: 'AlTiN coated milling cutter for CNC/VMC', reorderPoint: 4, active: true },
+  { _id: '65d000000000000000000411', name: 'Solid Carbide Endmill 10mm 4-Flute', sku: 'EM-CARB-10', category: 'toolroom', unit: 'pcs', description: 'AlTiN coated milling cutter for CNC/VMC', reorderPoint: 8, active: true },
+  { _id: '65d000000000000000000412', name: 'CNMG 120408 Carbide Finish Insert', sku: 'INS-CNMG-12', category: 'toolroom', unit: 'edges', description: 'Sandvik GC4325 finishing turning insert', reorderPoint: 20, active: true },
+  { _id: '65d000000000000000000413', name: 'Carbide Thru-Coolant Drill 8.5mm', sku: 'DRL-CRB-085', category: 'toolroom', unit: 'pcs', description: 'Guhring RT100U 8.5mm thru-coolant drill', reorderPoint: 6, active: true },
+  { _id: '65d000000000000000000414', name: 'Precision ER32 Spring Collet 10mm', sku: 'COL-ER32-10', category: 'toolroom', unit: 'pcs', description: 'Vertex ER32-10AA precision collet', reorderPoint: 4, active: true },
 ];
 
 export const DEMO_STOCK = [
@@ -329,10 +332,10 @@ export const DEMO_DISPATCHES = [
 ];
 
 export const DEMO_TOOL_ITEMS = [
-  { _id: '65d000000000000000001001', code: 'INS-CNMG-12', name: 'CNMG 120408 Carbide Finish Insert', category: 'insert', manufacturer: 'Sandvik', manufacturerCode: 'CNMG120408-PM 4325', grade: 'GC4325', unit: 'edges', reorderPoint: 20 },
-  { _id: '65d000000000000000001002', code: 'EM-CARB-10', name: 'Solid Carbide Endmill 10mm 4-Flute', category: 'endmill', manufacturer: 'Kennametal', manufacturerCode: 'KCPM15-10', grade: 'AlTiN', diameter: 10, unit: 'pcs', reorderPoint: 8 },
-  { _id: '65d000000000000000001003', code: 'DRL-CRB-085', name: 'Carbide Thru-Coolant Drill 8.5mm', category: 'drill', manufacturer: 'Guhring', manufacturerCode: 'RT100U-8.5', diameter: 8.5, unit: 'pcs', reorderPoint: 6 },
-  { _id: '65d000000000000000001004', code: 'COL-ER32-10', name: 'Precision ER32 Spring Collet 10mm', category: 'special', manufacturer: 'Vertex', manufacturerCode: 'ER32-10AA', diameter: 10, unit: 'pcs', reorderPoint: 4 },
+  { _id: '65d000000000000000001001', productId: DEMO_PRODUCTS[11], code: 'INS-CNMG-12', name: 'CNMG 120408 Carbide Finish Insert', category: 'insert', manufacturer: 'Sandvik', manufacturerCode: 'CNMG120408-PM 4325', grade: 'GC4325', unit: 'edges', reorderPoint: 20 },
+  { _id: '65d000000000000000001002', productId: DEMO_PRODUCTS[10], code: 'EM-CARB-10', name: 'Solid Carbide Endmill 10mm 4-Flute', category: 'endmill', manufacturer: 'Kennametal', manufacturerCode: 'KCPM15-10', grade: 'AlTiN', diameter: 10, unit: 'pcs', reorderPoint: 8 },
+  { _id: '65d000000000000000001003', productId: DEMO_PRODUCTS[12], code: 'DRL-CRB-085', name: 'Carbide Thru-Coolant Drill 8.5mm', category: 'drill', manufacturer: 'Guhring', manufacturerCode: 'RT100U-8.5', diameter: 8.5, unit: 'pcs', reorderPoint: 6 },
+  { _id: '65d000000000000000001004', productId: DEMO_PRODUCTS[13], code: 'COL-ER32-10', name: 'Precision ER32 Spring Collet 10mm', category: 'special', manufacturer: 'Vertex', manufacturerCode: 'ER32-10AA', diameter: 10, unit: 'pcs', reorderPoint: 4 },
 ];
 
 export const DEMO_TOOL_BALANCES = [
@@ -373,8 +376,8 @@ export const DEMO_BOMS = [
         cycleMinutes: 4.5,
         notes: 'Use ER32 collet holder at 1800 RPM',
         resources: [
-          { toolId: DEMO_TOOL_ITEMS[0]._id, name: 'CNMG 120408 Insert', kind: 'insert', quantity: 2, toolLifeQty: 80, notes: '2 cutting edges per flange run' },
-          { toolId: DEMO_TOOL_ITEMS[3]._id, name: 'ER32 10mm Spring Collet', kind: 'collet', quantity: 1, toolLifeQty: 2500, notes: 'Spindle collet' },
+          { productId: DEMO_PRODUCTS[11]._id, name: 'CNMG 120408 Carbide Finish Insert', kind: 'insert', quantity: 2, toolLifeQty: 80, notes: '2 cutting edges per flange run' },
+          { productId: DEMO_PRODUCTS[13]._id, name: 'Precision ER32 Spring Collet 10mm', kind: 'collet', quantity: 1, toolLifeQty: 2500, notes: 'Spindle collet' },
         ],
       },
       {
@@ -384,8 +387,8 @@ export const DEMO_BOMS = [
         cycleMinutes: 3.2,
         notes: '6-hole PCD + countersink',
         resources: [
-          { toolId: DEMO_TOOL_ITEMS[1]._id, name: '10mm Carbide Endmill', kind: 'endmill', quantity: 1, toolLifeQty: 150, notes: 'Spot pocket milling' },
-          { toolId: DEMO_TOOL_ITEMS[2]._id, name: '8.5mm Thru Drill', kind: 'drill', quantity: 1, toolLifeQty: 240, notes: 'Coolant thru hole' },
+          { productId: DEMO_PRODUCTS[10]._id, name: 'Solid Carbide Endmill 10mm 4-Flute', kind: 'endmill', quantity: 1, toolLifeQty: 150, notes: 'Spot pocket milling' },
+          { productId: DEMO_PRODUCTS[12]._id, name: 'Carbide Thru-Coolant Drill 8.5mm', kind: 'drill', quantity: 1, toolLifeQty: 240, notes: 'Coolant thru hole' },
         ],
       },
     ],

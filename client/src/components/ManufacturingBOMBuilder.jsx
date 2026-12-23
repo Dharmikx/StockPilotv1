@@ -40,7 +40,7 @@ const emptyMaterial = (role = 'raw_material') => ({
 });
 
 const emptyResource = (kind = 'insert') => ({
-  toolId: '',
+  productId: '',
   kind,
   name: '',
   quantity: 1,
@@ -61,7 +61,6 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
   const products = data.products?.items || [];
   const suppliers = data.suppliers?.items || [];
   const machines = data.machines?.items || [];
-  const tools = data.toolitems?.items || [];
   const boms = data.manufacturingboms?.items || [];
 
   const [productId, setProductId] = useState('');
@@ -99,6 +98,28 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
       ),
     );
 
+  const selectResProduct = (opIdx, resIdx, pid) =>
+    setOperations((arr) =>
+      arr.map((op, i) => {
+        if (i !== opIdx) return op;
+        const p = products.find((x) => String(x._id) === String(pid));
+        return {
+          ...op,
+          resources: op.resources.map((r, j) => {
+            if (j !== resIdx) return r;
+            const prevProd = products.find((x) => String(x._id) === String(r.productId));
+            const prevAuto = prevProd ? `${prevProd.sku} · ${prevProd.name}` : '';
+            const shouldFill = !r.name.trim() || r.name === prevAuto;
+            return {
+              ...r,
+              productId: pid,
+              name: p && shouldFill ? `${p.sku} · ${p.name}` : r.name,
+            };
+          }),
+        };
+      }),
+    );
+
   async function saveBOM(e) {
     e.preventDefault();
     if (!productId) {
@@ -126,11 +147,11 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
         cycleMinutes: Number(op.cycleMinutes || 0),
         notes: (op.notes || '').trim(),
         resources: (op.resources || [])
-          .filter((r) => r.name.trim() || r.toolId)
+          .filter((r) => r.name.trim() || r.productId)
           .map((r) => ({
-            toolId: r.toolId || undefined,
+            productId: r.productId || undefined,
             kind: r.kind || 'insert',
-            name: r.name.trim() || tools.find((t) => String(t._id) === String(r.toolId))?.name || 'Tooling',
+            name: r.name.trim() || products.find((p) => String(p._id) === String(r.productId))?.name || 'Resource',
             quantity: Number(r.quantity || 1),
             toolLifeQty: Number(r.toolLifeQty || 0),
             notes: (r.notes || '').trim(),
@@ -185,7 +206,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
       <form className="panel form" onSubmit={saveBOM}>
         <div className="section-heading" style={{ marginBottom: 12 }}>
           <h3>Create Manufacturing BOM Revision</h3>
-          <span className="muted">Tip: Press <b>Alt+C</b> inside any Product, Supplier, Machine, or Tool box to create it inline.</span>
+          <span className="muted">Tip: Press <b>Alt+C</b> inside any Product, Supplier, or Machine box to create it inline.</span>
         </div>
 
         <div className="form-grid">
@@ -381,7 +402,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                     <thead>
                       <tr>
                         <th>Resource Type</th>
-                        <th>Link Toolroom Item (Opt.)</th>
+                        <th>Linked Product / Item</th>
                         <th>Name / Size / Spec *</th>
                         <th>Qty / Setup</th>
                         <th>Tool Life (Pcs)</th>
@@ -397,19 +418,17 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                               {TOOL_KINDS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
                             </select>
                           </td>
-                          <td style={{ minWidth: 195 }}>
+                          <td style={{ minWidth: 215 }}>
                             <SearchSelect
                               request={request}
-                              name="toolId"
-                              value={r.toolId}
-                              onChange={(e) => {
-                                const t = tools.find((x) => String(x._id) === String(e.target.value));
-                                updateRes(opIdx, resIdx, 'toolId', e.target.value);
-                                if (t && !r.name) updateRes(opIdx, resIdx, 'name', `${t.code} · ${t.name}`);
-                              }}
+                              name="productId"
+                              createType="product"
+                              createDefaults={{ category: ['insert', 'endmill', 'drill'].includes(r.kind) ? 'toolroom' : ['fixture', 'gauge'].includes(r.kind) ? 'machine_spare' : 'miscellaneous' }}
+                              value={r.productId}
+                              onChange={(e) => selectResProduct(opIdx, resIdx, e.target.value)}
                             >
-                              <option value="">Custom / Select Toolroom (Alt+C)</option>
-                              {tools.map((t) => <option key={t._id} value={t._id}>{t.code} · {t.name}</option>)}
+                              <option value="">Select Product / Item (or Alt+C)</option>
+                              {products.map((p) => <option key={p._id} value={p._id}>{p.sku} · {p.name}</option>)}
                             </SearchSelect>
                           </td>
                           <td style={{ minWidth: 190 }}>
@@ -502,7 +521,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
 
             <div className="tablewrap">
               <table>
-                <thead><tr><th>Operation</th><th>Type</th><th>Tool / Collet / Insert</th><th>Needed</th><th>Toolroom Avail</th><th>Shortage</th></tr></thead>
+                <thead><tr><th>Operation</th><th>Type</th><th>Tool / Collet / Insert / Fixture</th><th>Needed</th><th>Stock / Toolroom Avail</th><th>Shortage</th></tr></thead>
                 <tbody>
                   {(preview.toolRequirements || []).map((t, i) => (
                     <tr key={i}>
