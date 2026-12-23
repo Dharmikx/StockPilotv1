@@ -10,6 +10,10 @@ import {
   Voucher,
   Customer,
   Supplier,
+  PurchaseOrder,
+  GoodsReceipt,
+  SalesOrder,
+  Dispatch,
   Organization,
   AuditLog,
 } from '../models/index.js';
@@ -26,15 +30,16 @@ import {
   syncPartiesToLedgers,
 } from '../lib/accounting.js';
 import { cached } from '../lib/cache.js';
+import { nextSequence } from '../lib/sequence.js';
+import { enrichRecords } from '../lib/enrich.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
 const finRoles = ['owner', 'admin', 'finance_manager', 'accountant'];
 const canFin = permit(...finRoles);
 
-async function requireFinanceAdvanced(req, res, next) {
-  const company = await Organization.findById(org(req)).select('featureFlags').lean();
-  if (company?.featureFlags?.financeAdvanced === false) {
+function requireFinanceAdvanced(req, res, next) {
+  if (req.featureFlags?.financeAdvanced === false) {
     return next(Object.assign(new Error('Advanced Finance modules are disabled in company Settings'), { status: 403 }));
   }
   return next();
@@ -61,9 +66,74 @@ async function nextVoucherNumber(organizationId, voucherType) {
     Memo: 'MEM',
   };
   const prefix = prefixMap[voucherType] || 'VCH';
-  const count = await Voucher.countDocuments({ organizationId, voucherType });
-  return `${prefix}-${String(count + 1).padStart(4, '0')}`;
+  return nextSequence(organizationId, `vch:${prefix}`, prefix, { pad: 4, year: false });
 }
+
+router.get(
+  '/link-options',
+  canFin,
+  asyncRoute(async (req, res) => {
+    const organizationId = org(req);
+    const data = await cached('fin:linkopts', 20, organizationId, async () => {
+      const [rawPos, rawGrns, rawSos, rawDisps, ledgers] = await Promise.all([
+        PurchaseOrder.find({ organizationId, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(150).lean(),
+        GoodsReceipt.find({ organizationId, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(150).lean(),
+        SalesOrder.find({ organizationId, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(150).lean(),
+        Dispatch.find({ organizationId, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(150).lean(),
+        Ledger.find({ organizationId }).select('_id name supplierId customerId partyType gstin state').lean(),
+      ]);
+      const [purchaseOrders, goodsReceipts, salesOrders, dispatches] = await Promise.all([
+        enrichRecords(organizationId, rawPos, { products: true, suppliers: true, warehouses: true }),
+        enrichRecords(organizationId, rawGrns, { products: true, suppliers: true, warehouses: true }),
+        enrichRecords(organizationId, rawSos, { products: true, customers: true }),
+        enrichRecords(organizationId, rawDisps, { products: true, customers: true, orders: true, batches: true }),
+      ]);
+      const ledgerBySupplier = new Map();
+      const ledgerByCustomer = new Map();
+      for (const l of ledgers) {
+        if (l.supplierId) ledgerBySupplier.set(String(l.supplierId), l._id);
+        if (l.customerId) ledgerByCustomer.set(String(l.customerId), l._id);
+      }
+      const poMap = new Map(purchaseOrders.map((p) => [String(p._id), p]));
+      const soMap = new Map(salesOrders.map((s) => [String(s._id), s]));
+      return {
+        purchaseOrders: purchaseOrders.map((p) => ({
+          ...p,
+          poNumber: p.poNumber || `PO-${String(p._id).slice(-6).toUpperCase()}`,
+          partyLedgerId: ledgerBySupplier.get(String(p.supplierId)) || null,
+        })),
+        goodsReceipts: goodsReceipts.map((g) => {
+          const po = poMap.get(String(g.purchaseOrderId));
+          return {
+            ...g,
+            poNumber: po?.poNumber || (g.purchaseOrderId ? `PO-${String(g.purchaseOrderId).slice(-6).toUpperCase()}` : ''),
+            partyLedgerId: ledgerBySupplier.get(String(g.supplierId)) || null,
+          };
+        }),
+        salesOrders: salesOrders.map((s) => ({
+          ...s,
+          partyLedgerId: ledgerByCustomer.get(String(s.customerId)) || null,
+        })),
+        dispatches: dispatches.map((d) => {
+          const so = soMap.get(String(d.orderId));
+          return {
+            ...d,
+            orderNumber: d.orderNumber || so?.orderNumber || '',
+            productId: d.productId || so?.productId || null,
+            productName: d.productName || so?.productName || null,
+            productSku: d.productSku || so?.productSku || null,
+            productUnit: d.productUnit || so?.productUnit || 'pcs',
+            customerId: d.customerId || so?.customerId || null,
+            customerName: d.customerName || so?.customerName || null,
+            unitPrice: Number(d.unitPrice || so?.unitPrice || 0),
+            partyLedgerId: ledgerByCustomer.get(String(d.customerId || so?.customerId)) || null,
+          };
+        }),
+      };
+    });
+    res.json(data);
+  }),
+);
 
 router.get(
   '/bootstrap',
@@ -71,7 +141,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
     const payload = await cached('fin:boot', 20, organizationId, async () => {
-      await syncPartiesToLedgers(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre, Customer, Supplier });
+      await ensureTallyDefaults(organizationId, { AccountGroup, Ledger, Currency, CostCategory, CostCentre });
       const [groups, ledgers, costCategories, costCentres, currencies, budgets, vouchers] = await Promise.all([
         AccountGroup.find({ organizationId }).sort({ nature: 1, name: 1 }).lean(),
         Ledger.find({ organizationId }).populate('groupId', 'name nature affectsGrossProfit').sort({ name: 1 }).lean(),
@@ -338,26 +408,31 @@ router.post('/vouchers/invoice', canFin, asyncRoute(async (req, res) => {
     tdsAmount: z.number().min(0).default(0),
     tdsLedgerId: id.optional(),
     narration: z.string().max(1000).default(''),
+    linkedPurchaseOrderId: id.optional().nullable(),
+    linkedGrnIds: z.array(id).optional().default([]),
+    linkedSalesOrderId: id.optional().nullable(),
+    linkedDispatchIds: z.array(id).optional().default([]),
     items: z.array(lineSchema).min(1),
   }), req.body);
 
   const organizationId = org(req);
-  await Promise.all([
-    owned(Ledger, d.partyLedgerId, organizationId),
-    owned(Ledger, d.accountLedgerId, organizationId),
+  const isOutput = d.voucherType === 'Sales' || d.voucherType === 'Debit Note';
+  const taxNames = isOutput ? ['Output CGST', 'Output SGST', 'Output IGST', 'TDS Payable'] : ['Input CGST', 'Input SGST', 'Input IGST', 'TDS Payable'];
+  const [neededLedgers, taxLedgers] = await Promise.all([
+    Ledger.find({ organizationId, _id: { $in: [d.partyLedgerId, d.accountLedgerId, ...(d.tdsLedgerId ? [d.tdsLedgerId] : [])] } }).select('_id name').lean(),
+    Ledger.find({ organizationId, name: { $in: taxNames } }).select('_id name').lean(),
     ...(d.costCentreId ? [owned(CostCentre, d.costCentreId, organizationId)] : []),
   ]);
+  if (!neededLedgers.some((l) => String(l._id) === d.partyLedgerId)) bad('Party ledger not found', 404);
+  if (!neededLedgers.some((l) => String(l._id) === d.accountLedgerId)) bad('Account ledger not found', 404);
+  const taxByName = new Map(taxLedgers.map((l) => [l.name, l]));
+  const cgstL = taxByName.get(isOutput ? 'Output CGST' : 'Input CGST');
+  const sgstL = taxByName.get(isOutput ? 'Output SGST' : 'Input SGST');
+  const igstL = taxByName.get(isOutput ? 'Output IGST' : 'Input IGST');
+  const tdsL = d.tdsLedgerId ? neededLedgers.find((l) => String(l._id) === d.tdsLedgerId) : taxByName.get('TDS Payable');
 
   const calc = computeItemInvoice(d.items, d.gstType);
   if (calc.grandTotal <= 0) bad('Invoice total must be greater than zero', 422);
-
-  const isOutput = d.voucherType === 'Sales' || d.voucherType === 'Debit Note';
-  const [cgstL, sgstL, igstL, tdsL] = await Promise.all([
-    Ledger.findOne({ organizationId, name: isOutput ? 'Output CGST' : 'Input CGST' }).lean(),
-    Ledger.findOne({ organizationId, name: isOutput ? 'Output SGST' : 'Input SGST' }).lean(),
-    Ledger.findOne({ organizationId, name: isOutput ? 'Output IGST' : 'Input IGST' }).lean(),
-    d.tdsLedgerId ? owned(Ledger, d.tdsLedgerId, organizationId) : Ledger.findOne({ organizationId, name: 'TDS Payable' }).lean(),
-  ]);
 
   const voucherNumber = d.voucherNumber?.trim() || (await nextVoucherNumber(organizationId, d.voucherType));
   const partyIsDr = d.voucherType === 'Sales' || d.voucherType === 'Debit Note';
@@ -417,10 +492,65 @@ router.post('/vouchers/invoice', canFin, asyncRoute(async (req, res) => {
     narration: d.narration,
     entries,
     inventoryLines: calc.lines,
+    linkedPurchaseOrderId: d.linkedPurchaseOrderId || null,
+    linkedGrnIds: d.linkedGrnIds || [],
+    linkedSalesOrderId: d.linkedSalesOrderId || null,
+    linkedDispatchIds: d.linkedDispatchIds || [],
     createdBy: req.user.id,
   });
+  // Link GRNs / Dispatches to this posted bill
+  const linkUpdates = [];
+  if (d.linkedGrnIds?.length) {
+    linkUpdates.push(GoodsReceipt.updateMany({ organizationId, _id: { $in: d.linkedGrnIds } }, { $set: { status: 'billed', voucherId: doc._id } }));
+  }
+  if (d.linkedDispatchIds?.length) {
+    linkUpdates.push(Dispatch.updateMany({ organizationId, _id: { $in: d.linkedDispatchIds } }, { $set: { status: 'billed', voucherId: doc._id } }));
+  }
+  if (linkUpdates.length) await Promise.all(linkUpdates);
   AuditLog.create({ organizationId, actorId: req.user.id, action: 'create_invoice', entityType: 'Voucher', entityId: doc._id, after: doc.toObject() }).catch(() => {});
   res.status(201).json(doc);
+}));
+
+router.patch('/vouchers/:id', canFin, asyncRoute(async (req, res) => {
+  const d = parse(z.object({
+    date: z.string().optional(),
+    voucherNumber: z.string().trim().max(60).optional(),
+    referenceNumber: z.string().max(80).optional(),
+    narration: z.string().max(1000).optional(),
+    placeOfSupply: z.string().max(80).optional(),
+    entries: z.array(voucherEntrySchema).min(2).optional(),
+  }), req.body);
+  const doc = await owned(Voucher, req.params.id, org(req));
+  const before = doc.toObject();
+  if (d.entries) {
+    try {
+      validateDoubleEntry(d.entries, doc.isOptional || doc.voucherType === 'Memo');
+    } catch (e) {
+      bad(e.message, 422);
+    }
+    doc.entries = d.entries;
+  }
+  if (d.date !== undefined) doc.date = new Date(d.date);
+  if (d.voucherNumber !== undefined && d.voucherNumber) doc.voucherNumber = d.voucherNumber;
+  if (d.referenceNumber !== undefined) doc.referenceNumber = d.referenceNumber;
+  if (d.narration !== undefined) doc.narration = d.narration;
+  if (d.placeOfSupply !== undefined) doc.placeOfSupply = d.placeOfSupply;
+  await doc.save();
+  AuditLog.create({ organizationId: org(req), actorId: req.user.id, action: 'update', entityType: 'Voucher', entityId: doc._id, before, after: doc.toObject() }).catch(() => {});
+  const populated = await Voucher.findById(doc._id).populate('entries.ledgerId', 'name').populate('partyLedgerId', 'name gstin state').lean();
+  res.json(populated || doc);
+}));
+
+router.delete('/vouchers/:id', canFin, asyncRoute(async (req, res) => {
+  const doc = await owned(Voucher, req.params.id, org(req));
+  const organizationId = org(req);
+  await Promise.all([
+    GoodsReceipt.updateMany({ organizationId, voucherId: doc._id }, { $set: { status: 'received', voucherId: null } }),
+    Dispatch.updateMany({ organizationId, voucherId: doc._id }, { $set: { status: 'dispatched', voucherId: null } }),
+    Voucher.deleteOne({ _id: doc._id, organizationId }),
+  ]);
+  AuditLog.create({ organizationId, actorId: req.user.id, action: 'delete', entityType: 'Voucher', entityId: doc._id, before: doc.toObject(), after: null }).catch(() => {});
+  res.json({ ok: true });
 }));
 
 router.patch('/vouchers/:id/cancel', canFin, asyncRoute(async (req, res) => {

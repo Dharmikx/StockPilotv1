@@ -12,6 +12,8 @@ import {
   ChevronDown,
   ChevronRight,
   X,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import StockPilotMark from './components/intro/StockPilotMark.tsx';
 import './style.css';
@@ -21,6 +23,7 @@ import { getCategoryMap, getCategoryLabel, getStockUnits } from './lib/catalogOp
 import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import ExportBar from './components/ExportBar.jsx';
+import EditRecordModal from './components/EditRecordModal.jsx';
 import {
   ReceivingForm,
   ManufacturingPage,
@@ -56,7 +59,7 @@ const PAGE_ENDPOINTS = {
   Inventory: ['products', 'warehouses', 'stock'],
   Transfers: ['products', 'warehouses'],
   'Purchase Orders': ['suppliers', 'warehouses', 'products', 'purchase-orders'],
-  Receiving: ['products', 'purchase-orders'],
+  Receiving: ['products', 'purchase-orders', 'goods-receipts'],
   Movements: ['movements'],
   Customers: ['customers'],
   'Sales Orders': ['customers', 'products', 'salesorders/fulfillment', 'salesorders'],
@@ -71,7 +74,7 @@ const PAGE_ENDPOINTS = {
   Drawings: ['drawings', 'products'],
   'Material Lots': ['materiallots', 'suppliers', 'salesorders', 'jobworkorders'],
   Inspections: ['inspections', 'productionbatches', 'qctemplates', 'processroutings'],
-  Dispatches: ['dispatches', 'productionbatches', 'dispatch-readiness'],
+  Dispatches: ['dispatches', 'salesorders', 'productionbatches', 'dispatch-readiness', 'products', 'customers'],
   'Product Master': ['products', 'machines', 'processroutings', 'qctemplates'],
   Toolroom: ['toolitems', 'toolbalances', 'toolmovements', 'toolregrinds', 'machines', 'operators', 'suppliers', 'products', 'stock'],
   'Manufacturing BOM': ['manufacturingboms', 'products', 'suppliers', 'machines'],
@@ -142,6 +145,8 @@ export default function App() {
   const [addingUnit, setAddingUnit] = useState(false);
   const [newUnitInput, setNewUnitInput] = useState('');
   const [prodUnit, setProdUnit] = useState('pcs');
+  const [basicEdit, setBasicEdit] = useState(null);
+  const [poEdit, setPoEdit] = useState(null);
 
   const activeRequest = isDemo && demoReq ? demoReq : request;
 
@@ -322,9 +327,13 @@ export default function App() {
     setError('');
     try {
       const res = await activeRequest(path, method, body);
-      // Instant zero-reload local state patch when a single document is created
-      const rootKey = path.replace(/^\//, '').split('/')[0];
+      const cleanPath = path.replace(/^\//, '').split('?')[0];
+      const parts = cleanPath.split('/');
+      const rootKey = parts[0];
+      const targetId = parts[1];
       const created = res?.purchaseOrder || (res?._id ? res : null);
+
+      // Instant optimistic/confirmed local state updates (<10ms perceived latency)
       if (method === 'POST' && created && !path.includes('/receive') && !path.includes('/adjust') && !path.includes('/transfer')) {
         setData((prev) => {
           const cur = prev[rootKey];
@@ -334,13 +343,51 @@ export default function App() {
             [rootKey]: { ...cur, items: [created, ...cur.items.filter((x) => String(x._id) !== String(created._id))], total: (cur.total || cur.items.length) + 1 },
           };
         });
+      } else if (method === 'PATCH' && targetId && created) {
+        setData((prev) => {
+          const cur = prev[rootKey];
+          if (!cur?.items) return prev;
+          return {
+            ...prev,
+            [rootKey]: { ...cur, items: cur.items.map((x) => (String(x._id) === String(targetId) ? { ...x, ...created } : x)) },
+          };
+        });
+      } else if (method === 'DELETE' && targetId) {
+        setData((prev) => {
+          const cur = prev[rootKey];
+          if (!cur?.items) return prev;
+          return {
+            ...prev,
+            [rootKey]: { ...cur, items: cur.items.filter((x) => String(x._id) !== String(targetId)), total: Math.max(0, (cur.total || cur.items.length) - 1) },
+          };
+        });
       }
       if (path === '/company/features' && res?.company) {
         setData((prev) => ({ ...prev, company: { company: res.company } }));
       }
-      // Refresh only endpoints relevant to the currently visible page + non-blocking notifications
-      void loadPageData(page, true);
-      void refreshInbox();
+
+      // Refresh ONLY affected endpoints (not all 8 page endpoints!)
+      const affected = new Set([rootKey]);
+      if (path.includes('/receive')) { affected.add('purchase-orders'); affected.add('goods-receipts'); affected.add('stock'); }
+      if (rootKey === 'goods-receipts') { affected.add('purchase-orders'); affected.add('stock'); }
+      if (rootKey === 'salesorders' || rootKey === 'dispatches') affected.add('salesorders/fulfillment');
+      if (rootKey === 'jobworkorders' || rootKey === 'jobworkmovements') affected.add('jobworkorders/fulfillment');
+      if (rootKey === 'productionrecords') affected.add('productionbatches');
+      if (rootKey === 'materialissues') { affected.add('materialrequisitions'); affected.add('stock'); }
+      if (rootKey === 'stock') { affected.add('stock'); affected.add('movements'); }
+      if (rootKey === 'team') affected.add('team');
+
+      const pageEps = PAGE_ENDPOINTS[page] || [];
+      const toRefresh = pageEps.filter((ep) => affected.has(ep));
+      if (toRefresh.length) {
+        void Promise.all(
+          toRefresh.map((ep) => activeRequest('/' + ep).then((v) => [ep, v]).catch(() => null)),
+        ).then((pairs) => {
+          const updates = Object.fromEntries(pairs.filter(Boolean));
+          if (Object.keys(updates).length) setData((prev) => ({ ...prev, ...updates }));
+        });
+      }
+      if (method === 'POST') void refreshInbox();
       return true;
     } catch (e) {
       setError(e.message);
@@ -603,7 +650,7 @@ export default function App() {
   async function newOrder(e) {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget));
-    const body = { supplierId: f.supplierId, warehouseId: f.warehouseId, lines: [{ productId: f.productId, quantity: Number(f.quantity), unitCost: Number(f.unitCost) }] };
+    const body = { poNumber: f.poNumber?.trim() || undefined, supplierId: f.supplierId, warehouseId: f.warehouseId, lines: [{ productId: f.productId, quantity: Number(f.quantity), unitCost: Number(f.unitCost) }] };
     if (await submit('/purchase-orders', body)) e.currentTarget.reset();
   }
   async function receive(po) {
@@ -993,11 +1040,57 @@ export default function App() {
               </div>
               <div className="tablewrap">
                 <table>
-                  <thead><tr>{(page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']).map((h) => <th key={h}>{h}</th>)}</tr></thead>
-                  <tbody>{(data[page.toLowerCase()]?.items || []).map((x) => <tr key={x._id}>{(page === 'Products' ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description, x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive'] : page === 'Warehouses' ? [x.name, x.code, x.location] : [x.name, x.email, x.phone]).map((v, i) => <td key={i}>{v ?? '—'}</td>)}</tr>)}</tbody>
+                  <thead><tr>{(page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']).map((h) => <th key={h}>{h}</th>)}{canEdit && <th>Actions</th>}</tr></thead>
+                  <tbody>
+                    {(data[page.toLowerCase()]?.items || []).map((x) => (
+                      <tr key={x._id}>
+                        {(page === 'Products' ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description, x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive'] : page === 'Warehouses' ? [x.name, x.code, x.location] : [x.name, x.email, x.phone]).map((v, i) => <td key={i}>{v ?? '—'}</td>)}
+                        {canEdit && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" className="small" onClick={() => setBasicEdit({ page, row: x })} title="Edit"><Pencil size={13} /></button>
+                              <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} title="Delete" onClick={() => { if (window.confirm(`Delete "${x.name}"?`)) submit(`/${page.toLowerCase()}/${x._id}`, undefined, 'DELETE'); }}><Trash2 size={13} /></button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
                 </table>
               </div>
             </section>
+            <EditRecordModal
+              open={Boolean(basicEdit && basicEdit.page === page)}
+              title={`Edit ${page.slice(0, -1)}`}
+              fields={
+                page === 'Products'
+                  ? [
+                      { name: 'name', label: 'Product name', required: true },
+                      { name: 'unit', label: 'Unit', required: true },
+                      { name: 'reorderPoint', label: 'Reorder point', type: 'number', min: 0 },
+                      { name: 'category', label: 'Category', type: 'select', options: Object.entries(getCategoryMap(data.company?.company)).map(([value, label]) => ({ value, label })) },
+                    ]
+                  : page === 'Warehouses'
+                    ? [
+                        { name: 'name', label: 'Warehouse name', required: true },
+                        { name: 'code', label: 'Code', required: true },
+                        { name: 'location', label: 'Location', full: true },
+                      ]
+                    : [
+                        { name: 'name', label: 'Supplier name', required: true },
+                        { name: 'gstin', label: 'GSTIN' },
+                        { name: 'state', label: 'State' },
+                        { name: 'email', label: 'Email', type: 'email' },
+                        { name: 'phone', label: 'Phone' },
+                      ]
+              }
+              initial={basicEdit?.row || {}}
+              busy={busy}
+              onClose={() => setBasicEdit(null)}
+              onSave={async (payload) => {
+                if (await submit(`/${page.toLowerCase()}/${basicEdit.row._id}`, payload, 'PATCH')) setBasicEdit(null);
+              }}
+            />
           </>
         )}
 
@@ -1030,14 +1123,45 @@ export default function App() {
 
         {page === 'Receiving' && (
           <>
-            <section className="panel"><h3>Goods receiving</h3><p className="muted">Receive purchase order lines partially or fully.</p></section>
+            <section className="panel">
+              <h3>Goods Receiving (GRN)</h3>
+              <p className="muted">Select any open Purchase Order below — product, pending quantity, supplier, warehouse, and rate load automatically and generate a linked GRN.</p>
+            </section>
             {orders.filter((po) => ['ordered', 'partial'].includes(po.status)).map((po) => <ReceivingForm key={po._id} po={po} products={products} busy={busy} submit={submit} />)}
+            <section className="panel">
+              <h3>Goods Receipt Notes (GRN Register · {(data['goods-receipts']?.items || []).length})</h3>
+              <div className="tablewrap">
+                <table>
+                  <thead><tr><th>GRN #</th><th>Linked PO</th><th>Supplier</th><th>Items Received</th><th>Challan</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {(data['goods-receipts']?.items || []).map((g) => (
+                      <tr key={g._id}>
+                        <td className="mono"><strong>{g.grnNumber}</strong></td>
+                        <td className="mono">{g.poNumber || 'Direct'}</td>
+                        <td>{g.supplierName || '—'}</td>
+                        <td>{(g.lines || []).map((l) => `${l.productName || 'Item'} (${l.quantity} × ₹${l.unitCost || 0})`).join(', ')}</td>
+                        <td>{g.challanNumber || '—'}</td>
+                        <td><span className="pill">{g.status}</span></td>
+                        <td>
+                          {canEdit && !g.voucherId && (
+                            <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => { if (window.confirm(`Delete GRN ${g.grnNumber}? Stock and PO pending qty will be reversed.`)) submit(`/goods-receipts/${g._id}`, undefined, 'DELETE'); }}>
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {!(data['goods-receipts']?.items || []).length && <tr><td colSpan="7" className="muted">No GRNs recorded yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </>
         )}
 
         {page === 'Purchase Orders' && (
           <>
-            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>Supplier<SearchSelect request={activeRequest} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
+            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>PO Number (auto if blank)<input name="poNumber" placeholder="Auto e.g. PO-2026-001" /></label><label>Supplier<SearchSelect request={activeRequest} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={activeRequest} required name="productId" lookup="products">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
             <section className="panel">
               <div className="section-heading">
                 <h3>Purchase orders</h3>
@@ -1047,11 +1171,62 @@ export default function App() {
                   filename="purchase-orders"
                   title="Purchase Orders Register"
                   sheetName="PurchaseOrders"
-                  headers={['Order #', 'Status', 'Line Items', 'Total Value', 'Created']}
-                  rows={orders.map((po) => [po._id.slice(-8).toUpperCase(), po.status, po.lines.length, po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0), date(po.createdAt)])}
+                  headers={['Order #', 'Supplier', 'Status', 'Line Items', 'Total Value', 'Created']}
+                  rows={orders.map((po) => [po.poNumber || `PO-${po._id.slice(-6).toUpperCase()}`, po.supplierName || '', po.status, po.lines.length, po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0), date(po.createdAt)])}
                 />
               </div>
-              <div className="tablewrap"><table><thead><tr><th>Order</th><th>Status</th><th>Items</th><th>Value</th><th>Created</th><th>Action</th></tr></thead><tbody>{orders.map((po) => <tr key={po._id}><td className="mono">{po._id.slice(-8).toUpperCase()}</td><td><span className="pill">{po.status}</span></td><td>{po.lines.length}</td><td>{money(po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0))}</td><td>{date(po.createdAt)}</td><td>{canEdit && po.status === 'draft' ? <button className="small" onClick={() => submit('/purchase-orders/' + po._id + '/status', { status: 'ordered' }, 'PATCH')}>Submit order</button> : canEdit && ['ordered', 'partial'].includes(po.status) ? <button className="small" onClick={() => receive(po)}>Receive remaining</button> : '—'}</td></tr>)}</tbody></table></div></section>
+              <div className="tablewrap">
+                <table>
+                  <thead><tr><th>Order</th><th>Supplier &amp; Items</th><th>Status</th><th>Value</th><th>Created</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {orders.map((po) => (
+                      <tr key={po._id}>
+                        <td className="mono"><strong>{po.poNumber || `PO-${po._id.slice(-6).toUpperCase()}`}</strong></td>
+                        <td>
+                          {po.supplierName || 'Supplier'} → {po.warehouseName || 'Warehouse'}
+                          <small style={{ display: 'block', opacity: 0.75 }}>
+                            {(po.lines || []).map((l) => `${l.productName || 'Item'} (${l.received || 0}/${l.quantity} @ ₹${l.unitCost || 0})`).join(', ')}
+                          </small>
+                        </td>
+                        <td><span className="pill">{po.status}</span></td>
+                        <td className="num">{money(po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0))}</td>
+                        <td>{date(po.createdAt)}</td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {canEdit && po.status === 'draft' && <button className="small" onClick={() => submit('/purchase-orders/' + po._id + '/status', { status: 'ordered' }, 'PATCH')}>Submit order</button>}
+                            {canEdit && ['ordered', 'partial'].includes(po.status) && <button className="small" onClick={() => receive(po)}>Receive (GRN)</button>}
+                            {canEdit && (
+                              <button type="button" className="small" onClick={() => setPoEdit(po)} title="Edit PO">
+                                <Pencil size={13} />
+                              </button>
+                            )}
+                            {canEdit && !(po.lines || []).some((l) => (l.received || 0) > 0) && (
+                              <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} title="Delete PO" onClick={() => { if (window.confirm(`Delete ${po.poNumber || 'PO'}?`)) submit('/purchase-orders/' + po._id, undefined, 'DELETE'); }}>
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <EditRecordModal
+              open={Boolean(poEdit)}
+              title={`Edit ${poEdit?.poNumber || 'Purchase Order'}`}
+              fields={[
+                { name: 'poNumber', label: 'PO Number', required: true },
+                { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+              ]}
+              initial={poEdit || {}}
+              busy={busy}
+              onClose={() => setPoEdit(null)}
+              onSave={async (payload) => {
+                if (await submit('/purchase-orders/' + poEdit._id, payload, 'PATCH')) setPoEdit(null);
+              }}
+            />
           </>
         )}
 

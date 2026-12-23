@@ -63,6 +63,10 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
   const machines = data.machines?.items || [];
   const boms = data.manufacturingboms?.items || [];
 
+  const productMap = React.useMemo(() => new Map(products.map((p) => [String(p._id), p])), [products]);
+  const machineMap = React.useMemo(() => new Map(machines.map((m) => [String(m._id), m])), [machines]);
+  const isOid = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
+
   const [productId, setProductId] = useState('');
   const [revision, setRevision] = useState('A');
   const [notes, setNotes] = useState('');
@@ -74,11 +78,17 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
   const [preview, setPreview] = useState(null);
   const [viewBom, setViewBom] = useState(null);
 
-  const productName = (id) => {
-    const p = products.find((x) => String(x._id) === String(id));
-    return p ? `${p.name} (${p.sku})` : String(id || '—');
+  const productName = (idOrObj, fallbackName, fallbackSku) => {
+    if (fallbackName) return fallbackSku ? `${fallbackName} (${fallbackSku})` : fallbackName;
+    if (idOrObj && typeof idOrObj === 'object' && idOrObj.name) {
+      return idOrObj.sku ? `${idOrObj.name} (${idOrObj.sku})` : idOrObj.name;
+    }
+    const p = productMap.get(String(idOrObj || ''));
+    if (p) return p.sku ? `${p.name} (${p.sku})` : p.name;
+    if (!idOrObj || isOid(idOrObj)) return 'Product item';
+    return String(idOrObj);
   };
-  const machineName = (id) => machines.find((m) => String(m._id) === String(id))?.name || 'Manual / Any';
+  const machineName = (id) => machineMap.get(String(id))?.name || 'Manual / Any';
 
   const updateMat = (idx, key, val) =>
     setMaterials((arr) => arr.map((row, i) => (i === idx ? { ...row, [key]: val } : row)));
@@ -481,12 +491,12 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
-          <label style={{ minWidth: 280 }}>
+          <label style={{ minWidth: 300 }}>
             Select BOM Revision
-            <SearchSelect request={request} value={selectedBomId} onChange={(e) => setSelectedBomId(e.target.value)}>
+            <SearchSelect request={request} lookup={false} value={selectedBomId} onChange={(e) => setSelectedBomId(e.target.value)}>
               <option value="">Choose Manufacturing BOM</option>
               {boms.map((b) => (
-                <option key={b._id} value={b._id}>Rev {b.revision} · {productName(b.productId)}</option>
+                <option key={b._id} value={b._id}>Rev {b.revision} · {productName(b.productId, b.productName, b.productSku)}</option>
               ))}
             </SearchSelect>
           </label>
@@ -500,15 +510,16 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
         </div>
 
         {preview && (
-          <div className="columns" style={{ marginTop: 14 }}>
+          <div style={{ display: 'grid', gap: 16, marginTop: 14 }}>
             <div className="tablewrap">
+              <h4 style={{ marginBottom: 8 }}>Materials &amp; Packing Requirements</h4>
               <table>
                 <thead><tr><th>Role</th><th>Material / Packing Item</th><th>Required</th><th>In Stock</th><th>To Procure</th></tr></thead>
                 <tbody>
                   {(preview.requirements || []).map((r, i) => (
                     <tr key={i}>
                       <td><span className="pill">{ROLE_LABELS[r.role] ? r.role.replaceAll('_', ' ') : 'Material'}</span></td>
-                      <td><strong>{productName(r.productId)}</strong></td>
+                      <td><strong>{productName(r.productId, r.productName, r.productSku)}</strong></td>
                       <td className="num">{r.required} {r.unit}</td>
                       <td className="num">{r.available}</td>
                       <td className={`num ${r.shortage > 0 ? 'danger' : 'positive'}`}><strong>{r.shortage}</strong></td>
@@ -520,6 +531,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
             </div>
 
             <div className="tablewrap">
+              <h4 style={{ marginBottom: 8 }}>Tooling, Collets, Inserts &amp; Fixtures</h4>
               <table>
                 <thead><tr><th>Operation</th><th>Type</th><th>Tool / Collet / Insert / Fixture</th><th>Needed</th><th>Stock / Toolroom Avail</th><th>Shortage</th></tr></thead>
                 <tbody>
@@ -527,7 +539,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                     <tr key={i}>
                       <td>{t.operationName}</td>
                       <td><span className="pill">{KIND_LABELS[t.kind] || t.kind}</span></td>
-                      <td><strong>{t.name}</strong></td>
+                      <td><strong>{t.name || productName(t.productId, t.productName, t.productSku)}</strong></td>
                       <td className="num">{t.required}</td>
                       <td className="num">{t.available == null ? 'Custom' : t.available}</td>
                       <td className={`num ${t.shortage > 0 ? 'danger' : ''}`}><strong>{t.shortage == null ? '—' : t.shortage}</strong></td>
@@ -553,9 +565,9 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
             sheetName="BOMs"
             headers={['Product', 'Revision', 'Materials / Packing Items', 'Operations', 'Collets / Inserts / Tools']}
             rows={boms.map((b) => [
-              productName(b.productId),
+              productName(b.productId, b.productName, b.productSku),
               b.revision,
-              (b.materials || []).map((m) => `${productName(m.productId)} (${m.quantityPerUnit} ${m.unit || 'pcs'})`).join('; '),
+              (b.materials || []).map((m) => `${productName(m.productId, m.productName, m.productSku)} (${m.quantityPerUnit} ${m.unit || 'pcs'})`).join('; '),
               (b.operations || []).map((o) => o.name).join(' -> '),
               (b.operations || []).flatMap((o) => (o.resources || []).map((r) => `${KIND_LABELS[r.kind] || r.kind}: ${r.name}`)).join('; '),
             ])}
@@ -569,11 +581,18 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                 const resCount = (b.operations || []).reduce((s, o) => s + (o.resources?.length || 0), 0);
                 return (
                   <tr key={b._id}>
-                    <td><strong>{productName(b.productId)}</strong>{b.notes && <small style={{ display: 'block' }}>{b.notes}</small>}</td>
+                    <td><strong>{productName(b.productId, b.productName, b.productSku)}</strong>{b.notes && <small style={{ display: 'block' }}>{b.notes}</small>}</td>
                     <td className="mono"><span className="pill">{b.revision}</span></td>
                     <td>{(b.materials || []).length} items</td>
                     <td>{(b.operations || []).length} ops · <b>{resCount} tools/collets/inserts</b></td>
-                    <td><button type="button" className="small" onClick={() => setViewBom(b)}>Inspect &amp; Export</button></td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button type="button" className="small" onClick={() => setViewBom(b)}>Inspect &amp; Export</button>
+                        {!b.locked && (
+                          <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => { if (window.confirm(`Delete BOM Rev ${b.revision} for ${productName(b.productId, b.productName, b.productSku)}?`)) submit(`/manufacturingboms/${b._id}`, undefined, 'DELETE'); }}>Delete</button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -586,20 +605,20 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
       {viewBom && (
         <section className="panel">
           <div className="section-heading" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
-            <h3>BOM Specification — {productName(viewBom.productId)} (Rev {viewBom.revision})</h3>
+            <h3>BOM Specification — {productName(viewBom.productId, viewBom.productName, viewBom.productSku)} (Rev {viewBom.revision})</h3>
             <div style={{ display: 'flex', gap: 8 }}>
               <ExportBar
                 compact
                 company={company}
-                filename={`BOM_${productName(viewBom.productId).replace(/[^a-zA-Z0-9]/g, '_')}_Rev_${viewBom.revision}`}
-                title={`Manufacturing BOM — ${productName(viewBom.productId)} (Rev ${viewBom.revision})`}
+                filename={`BOM_${productName(viewBom.productId, viewBom.productName, viewBom.productSku).replace(/[^a-zA-Z0-9]/g, '_')}_Rev_${viewBom.revision}`}
+                title={`Manufacturing BOM — ${productName(viewBom.productId, viewBom.productName, viewBom.productSku)} (Rev ${viewBom.revision})`}
                 sheetName={`BOM_Rev_${viewBom.revision}`}
                 headers={['Section', 'Category / Role', 'Item / Spec / Operation', 'Quantity / Cycle', 'Unit / Tool Life', 'Machine / Notes']}
                 rows={[
                   ...(viewBom.materials || []).map((m) => [
                     'Material / Packing',
                     ROLE_LABELS[m.role] || m.role || 'Raw Material',
-                    productName(m.productId),
+                    productName(m.productId, m.productName, m.productSku),
                     m.quantityPerUnit,
                     `${m.unit || 'pcs'} (+${m.wastagePercent || 0}% waste)`,
                     m.notes || '',
@@ -626,7 +645,7 @@ export default function ManufacturingBOMBuilder({ data, submit, request, busy, s
                 <thead><tr><th>Role</th><th>Material / Packing SKU</th><th>Qty</th><th>Wastage</th><th>Notes</th></tr></thead>
                 <tbody>
                   {(viewBom.materials || []).map((m, i) => (
-                    <tr key={i}><td>{ROLE_LABELS[m.role] || m.role || 'Raw'}</td><td>{productName(m.productId)}</td><td className="num">{m.quantityPerUnit} {m.unit || 'pcs'}</td><td className="num">{m.wastagePercent || 0}%</td><td>{m.notes || '—'}</td></tr>
+                    <tr key={i}><td>{ROLE_LABELS[m.role] || m.role || 'Raw'}</td><td>{productName(m.productId, m.productName, m.productSku)}</td><td className="num">{m.quantityPerUnit} {m.unit || 'pcs'}</td><td className="num">{m.wastagePercent || 0}%</td><td>{m.notes || '—'}</td></tr>
                   ))}
                 </tbody>
               </table>

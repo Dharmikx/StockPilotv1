@@ -74,6 +74,7 @@ export default function SearchSelect({
   const [qcOpen, setQcOpen] = useState(false);
   const [qcInitialName, setQcInitialName] = useState('');
   const [remote, setRemote] = useState([]);
+  const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const input = React.useRef(null);
@@ -85,16 +86,21 @@ export default function SearchSelect({
     .filter((x) => !options.some((o) => val(o) === String(x._id)))
     .map((x) => (
       <option key={x._id} value={x._id}>
-        {[x.name || x.number || x.orderNumber || x.code, x.sku || x.employeeCode || x.groupId?.name].filter(Boolean).join(' · ')}
+        {[x.sku, x.name || x.number || x.orderNumber || x.poNumber || x.grnNumber || x.dispatchNumber || x.code].filter(Boolean).join(' · ') || x.employeeCode || x.groupId?.name || 'Item'}
         {x.quantity != null && path?.startsWith('materialrequisitions')
           ? ' · ' + (x.quantity - (x.issuedQuantity || 0)) + ' remaining'
           : ''}
       </option>
     ));
 
+  // If lookup includes a filter (e.g. products?category=manufactured), trust server results when open
+  const hasFilterQuery = Boolean(path && path.includes('category='));
+  const filteredLocal = hasFilterQuery
+    ? options.filter((x) => !val(x))
+    : options.filter((x) => !val(x) || label(x).toLowerCase().includes(query.toLowerCase()));
   const all = [...options, ...extra];
   const selected = all.find((x) => val(x) === active) || (cached && val(cached) === active ? cached : null);
-  const shown = [...options.filter((x) => !val(x) || label(x).toLowerCase().includes(query.toLowerCase())), ...extra];
+  const shown = [...filteredLocal, ...extra];
 
   useEffect(() => {
     const form = input.current?.form;
@@ -110,20 +116,32 @@ export default function SearchSelect({
   }, []);
 
   useEffect(() => {
-    setRemote([]);
     setFailed(false);
     setHighlight(0);
-    if (!path || !open || props.disabled) return;
+    if (!path || !open || props.disabled) {
+      setSearching(false);
+      return;
+    }
     let live = true;
+    const qTrim = query.trim();
+    const isProduct = path === 'products' || path.startsWith('products?');
+    const baseEndpoint = isProduct ? path.replace(/^products/, 'products/lookup') : path;
+    const sep = baseEndpoint.includes('?') ? '&' : '?';
+    const limitParam = isProduct && !qTrim ? '&limit=100' : isProduct ? '&limit=60' : '';
+    const delay = qTrim ? 160 : 0;
+    setSearching(true);
     const timer = setTimeout(() => {
-      fetchFn('/' + path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(query.trim()))
+      fetchFn('/' + baseEndpoint + sep + 'q=' + encodeURIComponent(qTrim) + limitParam)
         .then((r) => {
           if (live) setRemote(r.items || []);
         })
         .catch(() => {
           if (live) setFailed(true);
+        })
+        .finally(() => {
+          if (live) setSearching(false);
         });
-    }, 300);
+    }, delay);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -257,7 +275,8 @@ export default function SearchSelect({
               {label(x)}
             </button>
           ))}
-          {!shown.length && <small>No matching options</small>}
+          {searching && <small style={{ display: 'block', padding: '6px 10px', opacity: 0.7 }}>Searching…</small>}
+          {!searching && !shown.length && <small>No matching options</small>}
           {failed && <small>Search unavailable. Try again.</small>}
           {resolvedCreateType && !props.disabled && (
             <button

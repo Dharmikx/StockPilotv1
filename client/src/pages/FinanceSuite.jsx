@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   Download,
   Printer,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -26,6 +28,7 @@ import {
 } from 'recharts';
 import SearchSelect from '../components/SearchSelect.jsx';
 import ExportBar from '../components/ExportBar.jsx';
+import EditRecordModal from '../components/EditRecordModal.jsx';
 import { generateTaxInvoicePDF } from '../lib/exportUtils.js';
 
 const money = (n) =>
@@ -89,6 +92,12 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
   const [invLines, setInvLines] = useState([
     { productId: '', description: '', hsnCode: '8483', quantity: 1, unit: 'pcs', rate: 0, discountPercent: 0, gstRate: 18 },
   ]);
+  const [linkOpts, setLinkOpts] = useState({ purchaseOrders: [], goodsReceipts: [], salesOrders: [], dispatches: [] });
+  const [linkedPoId, setLinkedPoId] = useState('');
+  const [linkedGrnId, setLinkedGrnId] = useState('');
+  const [linkedSoId, setLinkedSoId] = useState('');
+  const [linkedDispId, setLinkedDispId] = useState('');
+  const [editingVoucher, setEditingVoucher] = useState(null);
 
   // Ledger & Group creation state
   const [newLedger, setNewLedger] = useState({
@@ -116,6 +125,9 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     const jobs = [];
     if ((targetTab === 'compliance' || targetTab === 'invoices') && (force || !gstData)) {
       jobs.push(request('/finance/reports/gst').then((r) => setGstData(r)));
+    }
+    if (targetTab === 'invoices' && (force || !linkOpts.purchaseOrders.length && !linkOpts.salesOrders.length)) {
+      jobs.push(request('/finance/link-options').then((r) => setLinkOpts(r || { purchaseOrders: [], goodsReceipts: [], salesOrders: [], dispatches: [] })).catch(() => {}));
     }
     if (targetTab === 'compliance' && (force || !tdsData)) {
       jobs.push(request('/finance/reports/tds').then((r) => setTdsData(r)));
@@ -171,7 +183,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
     onTabChange?.(next);
   }
 
-  async function postAction(fn, okMsg) {
+  async function postAction(fn, okMsg, { skipFullReload = false } = {}) {
     setBusy(true);
     setErr('');
     setNotice('');
@@ -179,8 +191,9 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
       await fn();
       if (okMsg) setNotice(okMsg);
       setBusy(false);
-      // Background refresh keeps UI immediately interactive after saving a voucher/invoice/ledger
-      void loadAll(tab !== 'gateway' && tab !== 'vouchers' && tab !== 'masters' && tab !== 'statements');
+      if (!skipFullReload) {
+        void loadAll(tab !== 'gateway' && tab !== 'vouchers' && tab !== 'masters' && tab !== 'statements');
+      }
     } catch (e) {
       setErr(e.message);
       setBusy(false);
@@ -399,7 +412,7 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             onSubmit={(e) => {
               e.preventDefault();
               postAction(async () => {
-                await request('/finance/vouchers', 'POST', {
+                const created = await request('/finance/vouchers', 'POST', {
                   voucherType: vType,
                   date: vDate,
                   referenceNumber: vRef,
@@ -415,6 +428,9 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                     instrumentNo: x.instrumentNo,
                   })),
                 });
+                if (created?._id) {
+                  setBoot((prev) => prev ? { ...prev, vouchers: [created, ...(prev.vouchers || [])] } : prev);
+                }
                 setVNarration('');
                 setVRef('');
                 setVEntries([
@@ -701,6 +717,30 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                                   Cancel
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() => setEditingVoucher({ ...v, date: v.date ? new Date(v.date).toISOString().slice(0, 10) : todayISO() })}
+                                title="Edit voucher"
+                              >
+                                <Pencil size={12} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="small"
+                                style={{ color: '#b91c1c' }}
+                                onClick={() => {
+                                  if (window.confirm(`Delete voucher ${v.voucherNumber}? Linked GRNs/Dispatches will be unlocked.`)) {
+                                    postAction(async () => {
+                                      await request(`/finance/vouchers/${v._id}`, 'DELETE');
+                                      setBoot((prev) => prev ? { ...prev, vouchers: (prev.vouchers || []).filter((x) => x._id !== v._id) } : prev);
+                                    }, `Voucher ${v.voucherNumber} deleted.`);
+                                  }
+                                }}
+                                title="Delete voucher"
+                              >
+                                <Trash2 size={12} />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -710,6 +750,27 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
               </table>
             </div>
           </section>
+          <EditRecordModal
+            open={Boolean(editingVoucher)}
+            title={`Edit Voucher ${editingVoucher?.voucherNumber || ''}`}
+            fields={[
+              { name: 'voucherNumber', label: 'Voucher No', required: true },
+              { name: 'date', label: 'Date', type: 'date', required: true },
+              { name: 'referenceNumber', label: 'Reference / Bill No' },
+              { name: 'placeOfSupply', label: 'Place of Supply' },
+              { name: 'narration', label: 'Narration', type: 'textarea', full: true },
+            ]}
+            initial={editingVoucher || {}}
+            busy={busy}
+            onClose={() => setEditingVoucher(null)}
+            onSave={async (payload) => {
+              await postAction(async () => {
+                const updated = await request(`/finance/vouchers/${editingVoucher._id}`, 'PATCH', payload);
+                setBoot((prev) => prev ? { ...prev, vouchers: (prev.vouchers || []).map((x) => (x._id === editingVoucher._id ? updated : x)) } : prev);
+                setEditingVoucher(null);
+              }, 'Voucher updated.');
+            }}
+          />
         </>
       )}
 
@@ -732,6 +793,10 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                 dueDate: invDue || undefined,
                 tdsSection: invTdsSec,
                 tdsAmount: Number(invTdsAmt || 0),
+                linkedPurchaseOrderId: linkedPoId || undefined,
+                linkedGrnIds: linkedGrnId ? [linkedGrnId] : [],
+                linkedSalesOrderId: linkedSoId || undefined,
+                linkedDispatchIds: linkedDispId ? [linkedDispId] : [],
                 items: invLines.map((l) => ({
                   ...l,
                   productId: l.productId || undefined,
@@ -742,8 +807,15 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                 })),
               });
               setLastInvoice(created);
+              if (created?._id) {
+                setBoot((prev) => prev ? { ...prev, vouchers: [created, ...(prev.vouchers || [])] } : prev);
+              }
               setInvRef('');
               setInvTdsAmt('0');
+              setLinkedPoId('');
+              setLinkedGrnId('');
+              setLinkedSoId('');
+              setLinkedDispId('');
             }, `${invType} GST invoice posted & ready to print or download as PDF.`);
           }}
         >
@@ -751,10 +823,182 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
             <h3>Tally Item Invoice Builder (Auto CGST / SGST / IGST &amp; Bill-wise Posting)</h3>
             <strong className="num">Grand Total: {money(invTotals.total - Number(invTdsAmt || 0))}</strong>
           </div>
+
+          {/* TALLY-STYLE ORDER / GRN / DISPATCH AUTO-FILL */}
+          <div className="selected-product-info" style={{ marginTop: 12, padding: '12px 14px', display: 'grid', gap: 10 }}>
+            <strong style={{ fontSize: 13 }}>
+              {invType === 'Purchase' || invType === 'Debit Note'
+                ? 'Link Purchase Order & GRN (auto-loads Supplier, Product, Qty & Rate)'
+                : 'Link Sales Order & Dispatch (auto-loads Customer, Product, Qty & Rate)'}
+            </strong>
+            <div className="form-grid" style={{ margin: 0 }}>
+              {invType === 'Purchase' || invType === 'Debit Note' ? (
+                <>
+                  <label>
+                    Purchase Order (PO)
+                    <select
+                      value={linkedPoId}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        setLinkedPoId(pid);
+                        setLinkedGrnId('');
+                        const po = (linkOpts.purchaseOrders || []).find((x) => String(x._id) === String(pid));
+                        if (!po) return;
+                        if (po.partyLedgerId) setInvParty(String(po.partyLedgerId));
+                        if (!invRef) setInvRef(po.poNumber || '');
+                        if (po.lines?.length) {
+                          setInvLines(
+                            po.lines.map((l) => ({
+                              productId: String(l.productId || ''),
+                              description: l.productName || 'Item',
+                              hsnCode: '8483',
+                              quantity: Number(l.quantity || 1),
+                              unit: l.productUnit || 'pcs',
+                              rate: Number(l.unitCost || 0),
+                              discountPercent: 0,
+                              gstRate: 18,
+                            })),
+                          );
+                        }
+                      }}
+                    >
+                      <option value="">-- Optional: Select PO --</option>
+                      {(linkOpts.purchaseOrders || []).map((p) => (
+                        <option key={p._id} value={p._id}>
+                          {p.poNumber} · {p.supplierName || 'Supplier'} · {(p.lines || []).length} item(s)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    GRN (Goods Receipt)
+                    <select
+                      value={linkedGrnId}
+                      onChange={(e) => {
+                        const gid = e.target.value;
+                        setLinkedGrnId(gid);
+                        const grn = (linkOpts.goodsReceipts || []).find((x) => String(x._id) === String(gid));
+                        if (!grn) return;
+                        if (grn.purchaseOrderId) setLinkedPoId(String(grn.purchaseOrderId));
+                        if (grn.partyLedgerId) setInvParty(String(grn.partyLedgerId));
+                        setInvRef(grn.challanNumber || grn.grnNumber || invRef);
+                        if (grn.lines?.length) {
+                          setInvLines(
+                            grn.lines.map((l) => ({
+                              productId: String(l.productId || ''),
+                              description: l.productName || 'Item',
+                              hsnCode: '8483',
+                              quantity: Number(l.quantity || 1),
+                              unit: l.productUnit || 'pcs',
+                              rate: Number(l.unitCost || 0),
+                              discountPercent: 0,
+                              gstRate: 18,
+                            })),
+                          );
+                        }
+                      }}
+                    >
+                      <option value="">-- Optional: Select GRN --</option>
+                      {(linkOpts.goodsReceipts || [])
+                        .filter((g) => !linkedPoId || String(g.purchaseOrderId) === String(linkedPoId))
+                        .map((g) => (
+                          <option key={g._id} value={g._id}>
+                            {g.grnNumber}{g.poNumber ? ` (${g.poNumber})` : ''} · {g.supplierName || 'Supplier'} · {g.status}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label>
+                    Sales Order (SO)
+                    <select
+                      value={linkedSoId}
+                      onChange={(e) => {
+                        const sid = e.target.value;
+                        setLinkedSoId(sid);
+                        setLinkedDispId('');
+                        const so = (linkOpts.salesOrders || []).find((x) => String(x._id) === String(sid));
+                        if (!so) return;
+                        if (so.partyLedgerId) setInvParty(String(so.partyLedgerId));
+                        if (!invRef) setInvRef(so.orderNumber || '');
+                        setInvLines([
+                          {
+                            productId: String(so.productId || ''),
+                            description: so.productName || 'Item',
+                            hsnCode: '8483',
+                            quantity: Number(so.quantity || 1),
+                            unit: so.productUnit || 'pcs',
+                            rate: Number(so.unitPrice || 0),
+                            discountPercent: 0,
+                            gstRate: 18,
+                          },
+                        ]);
+                      }}
+                    >
+                      <option value="">-- Optional: Select Sales Order --</option>
+                      {(linkOpts.salesOrders || []).map((s) => (
+                        <option key={s._id} value={s._id}>
+                          {s.orderNumber} · {s.customerName || 'Customer'} · {s.productName || 'Item'} ({s.quantity})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Dispatch Note
+                    <select
+                      value={linkedDispId}
+                      onChange={(e) => {
+                        const did = e.target.value;
+                        setLinkedDispId(did);
+                        const disp = (linkOpts.dispatches || []).find((x) => String(x._id) === String(did));
+                        if (!disp) return;
+                        if (disp.orderId) setLinkedSoId(String(disp.orderId));
+                        if (disp.partyLedgerId) setInvParty(String(disp.partyLedgerId));
+                        setInvRef(disp.dispatchNumber || invRef);
+                        setInvLines([
+                          {
+                            productId: String(disp.productId || ''),
+                            description: disp.productName || 'Item',
+                            hsnCode: '8483',
+                            quantity: Number(disp.quantity || 1),
+                            unit: disp.productUnit || 'pcs',
+                            rate: Number(disp.unitPrice || 0),
+                            discountPercent: 0,
+                            gstRate: 18,
+                          },
+                        ]);
+                      }}
+                    >
+                      <option value="">-- Optional: Select Dispatch --</option>
+                      {(linkOpts.dispatches || [])
+                        .filter((d) => !linkedSoId || String(d.orderId) === String(linkedSoId))
+                        .map((d) => (
+                          <option key={d._id} value={d._id}>
+                            {d.dispatchNumber}{d.orderNumber ? ` (${d.orderNumber})` : ''} · {d.productName || 'Item'} ({d.quantity}) · {d.status}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+          </div>
           <div className="form-grid" style={{ marginTop: 14 }}>
             <label>
               Invoice Type
-              <select value={invType} onChange={(e) => setInvType(e.target.value)}>
+              <select value={invType} onChange={(e) => {
+                const nextType = e.target.value;
+                setInvType(nextType);
+                setLinkedPoId('');
+                setLinkedGrnId('');
+                setLinkedSoId('');
+                setLinkedDispId('');
+                const acctName = nextType === 'Purchase' || nextType === 'Debit Note' ? 'Purchase A/c' : 'Sales A/c';
+                const matchedAcct = ledgers.find((l) => l.name === acctName);
+                if (matchedAcct) setInvAcct(matchedAcct._id);
+              }}>
                 <option value="Sales">F8 · Sales Tax Invoice</option>
                 <option value="Purchase">F9 · Purchase Bill (ITC)</option>
                 <option value="Credit Note">Alt+F6 · Credit Note</option>

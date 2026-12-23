@@ -1,10 +1,19 @@
-import React, { useState } from 'react';
-import { Plus, Download, Printer } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Plus, Download, Printer, Pencil, Trash2 } from 'lucide-react';
 import SearchSelect from '../components/SearchSelect.jsx';
 import ExportBar from '../components/ExportBar.jsx';
+import EditRecordModal from '../components/EditRecordModal.jsx';
 import ManufacturingBOMBuilder from '../components/ManufacturingBOMBuilder.jsx';
 import { exportTablePDF, generateOrderPDF } from '../lib/exportUtils.js';
-import { getStockUnits } from '../lib/catalogOptions.js';
+import { getCategoryMap, getStockUnits } from '../lib/catalogOptions.js';
+
+const isOid = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
+const resolveProd = (map, id, name, sku) => {
+  if (name) return sku ? `${name} (${sku})` : name;
+  const p = map?.get?.(String(id || ''));
+  if (p) return p.sku ? `${p.name} (${p.sku})` : p.name;
+  return id && !isOid(id) ? String(id) : 'Product item';
+};
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
@@ -36,26 +45,42 @@ const manufacturingConfig = {
 
 export function ReceivingForm({ po, products, busy, submit }) {
   const remaining = po.lines.filter((l) => l.received < l.quantity);
-  const [quantities, setQuantities] = useState({});
+  const [quantities, setQuantities] = useState(() =>
+    Object.fromEntries(remaining.map((l) => [String(l.productId?._id || l.productId), String(l.quantity - l.received)])),
+  );
+  const [challanNumber, setChallanNumber] = useState('');
+  const prodMap = useMemo(() => new Map((products || []).map((p) => [String(p._id), p])), [products]);
+  const poLabel = po.poNumber || `PO-${po._id.slice(-6).toUpperCase()}`;
   async function receive(e) {
     e.preventDefault();
     const lines = remaining
       .map((l) => ({ productId: String(l.productId?._id || l.productId), quantity: Number(quantities[String(l.productId?._id || l.productId)] || 0) }))
       .filter((l) => l.quantity > 0);
     if (!lines.length) return;
-    if (!window.confirm('Confirm receipt of these quantities into inventory?')) return;
-    if (await submit('/purchase-orders/' + po._id + '/receive', { lines })) setQuantities({});
+    if (!window.confirm(`Create GRN & receive ${lines.reduce((s, l) => s + l.quantity, 0)} unit(s) against ${poLabel}?`)) return;
+    if (await submit('/purchase-orders/' + po._id + '/receive', { lines, challanNumber })) {
+      setQuantities({});
+      setChallanNumber('');
+    }
   }
   return (
     <form className="panel form" onSubmit={receive}>
-      <h3>PO {po._id.slice(-8).toUpperCase()} · {po.status}</h3>
+      <div className="section-heading" style={{ marginBottom: 8 }}>
+        <h3>{poLabel} · <span className="pill">{po.status}</span></h3>
+        <span className="muted">{po.supplierName || 'Supplier'} → {po.warehouseName || 'Warehouse'}</span>
+      </div>
       <div className="form-grid">
+        <label>
+          Supplier Challan / LR No (optional)
+          <input value={challanNumber} onChange={(e) => setChallanNumber(e.target.value)} placeholder="DC-104" />
+        </label>
         {remaining.map((l) => {
           const key = String(l.productId?._id || l.productId);
           const max = l.quantity - l.received;
+          const pName = resolveProd(prodMap, key, l.productName, l.productSku);
           return (
             <label key={key}>
-              {products.find((p) => p._id === key)?.name || key} · Remaining {max}
+              {pName} · Pending {max} (Rate ₹{l.unitCost || 0})
               <input
                 type="number"
                 min="0"
@@ -69,15 +94,19 @@ export function ReceivingForm({ po, products, busy, submit }) {
           );
         })}
       </div>
-      <button className="primary" disabled={busy}>Confirm goods receipt</button>
+      <button className="primary" disabled={busy}>Create GRN &amp; Receive Goods</button>
     </form>
   );
 }
 
 export function ManufacturingPage({ page, data, user, busy, submit, request, setError, company = null }) {
   const [selectedBatchId, setSelectedBatchId] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [dispatchOrderId, setDispatchOrderId] = useState('');
+  const [dispatchQty, setDispatchQty] = useState('');
   const [orderQty, setOrderQty] = useState('');
   const [orderRate, setOrderRate] = useState('');
+  const [editing, setEditing] = useState(null);
   const cfg = manufacturingConfig[page];
   const items = page === 'Sales Orders' ? data['salesorders/fulfillment']?.items || data[cfg.endpoint]?.items || [] : data[cfg.endpoint]?.items || [];
   const lists = {
@@ -94,16 +123,18 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
     drawing: data.drawings?.items || [],
     lots: (data.materiallots?.items || []).filter((x) => x.qcStatus === 'pass'),
   };
+  const prodMap = useMemo(() => new Map(lists.product.map((p) => [String(p._id), p])), [lists.product]);
+  const custMap = useMemo(() => new Map(lists.customer.map((c) => [String(c._id), c])), [lists.customer]);
   const names = {
     supplier: (x) => x.name,
     product: (x) => `${x.name} (${x.sku})`,
     customer: (x) => x.name,
     machine: (x) => x.name,
     operator: (x) => `${x.name} (${x.employeeCode})`,
-    salesorder: (x) => x.orderNumber,
-    allorders: (x) => x.orderNumber,
-    batch: (x) => x.batchNumber,
-    routing: (x) => `${x.revision} · ${(data.products?.items || []).find((p) => p._id === x.productId)?.sku || ''}`,
+    salesorder: (x) => `${x.orderNumber}${x.productName ? ' · ' + x.productName : ''}`,
+    allorders: (x) => `${x.orderNumber}${x.productName ? ' · ' + x.productName : ''}`,
+    batch: (x) => `${x.batchNumber}${x.productName ? ' · ' + x.productName : ''}`,
+    routing: (x) => `${x.revision} · ${x.productSku || prodMap.get(String(x.productId))?.sku || ''}`,
     setupstep: (x) => `${x.name} (${x.routingRevision})`,
     drawing: (x) => `${x.drawingNumber} (${x.revisions?.map((r) => r.revision).join(', ')})`,
     lots: (x) => `${x.lotNumber} (${x.materialName})`,
@@ -112,7 +143,58 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
   const selectedProduct = lists.product.find((p) => String(p._id) === String(selectedBatch?.productId?._id || selectedBatch?.productId));
   const selectedRouting = lists.routing.find((r) => String(r._id) === String(selectedBatch?.routingId?._id || selectedBatch?.routingId));
   const productSetupSteps = page === 'Production Records' ? (selectedRouting?.steps || []).map((step) => ({ ...step, routingRevision: selectedRouting.revision })) : lists.setupstep;
+  const dispatchSelectedSO = lists.salesorder.find((o) => String(o._id) === String(dispatchOrderId));
+  const batchSelectedOrder = lists.allorders.find((o) => String(o._id) === String(selectedOrderId));
   const canCreate = cfg.roles.includes(user.role);
+  const canModify = canCreate || ['owner', 'admin'].includes(user.role) || (page === 'Sales Orders' && STORE_ROLES.includes(user.role));
+
+  function getEditFields() {
+    if (page === 'Sales Orders') return [
+      { name: 'orderNumber', label: 'Order number', required: true },
+      { name: 'quantity', label: 'Quantity', type: 'number', min: 1, required: true },
+      { name: 'unitPrice', label: 'Rate per unit (₹)', type: 'decimal', min: 0 },
+      { name: 'status', label: 'Status', type: 'select', options: ['draft', 'confirmed', 'in_production', 'completed', 'cancelled'].map((s) => ({ value: s, label: s })) },
+    ];
+    if (page === 'Dispatches') return [
+      { name: 'dispatchNumber', label: 'Dispatch number', required: true },
+      { name: 'quantity', label: 'Quantity', type: 'number', min: 1, required: true },
+      { name: 'vehicleNumber', label: 'Vehicle number' },
+      { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+    ];
+    if (page === 'Customers') return [
+      { name: 'name', label: 'Customer name', required: true },
+      { name: 'customerCode', label: 'Customer code' },
+      { name: 'gstin', label: 'GSTIN' },
+      { name: 'state', label: 'State' },
+      { name: 'email', label: 'Email', type: 'email' },
+      { name: 'phone', label: 'Phone' },
+    ];
+    if (page === 'Machines') return [
+      { name: 'name', label: 'Machine name', required: true },
+      { name: 'code', label: 'Machine code', required: true },
+      { name: 'location', label: 'Location' },
+    ];
+    if (page === 'Operators') return [
+      { name: 'name', label: 'Operator name', required: true },
+      { name: 'employeeCode', label: 'Employee code', required: true },
+    ];
+    if (page === 'Material Lots') return [
+      { name: 'lotNumber', label: 'Lot number', required: true },
+      { name: 'materialName', label: 'Material name', required: true },
+      { name: 'quantity', label: 'Quantity', type: 'decimal', min: 0, required: true },
+      { name: 'qcNotes', label: 'QC notes', type: 'textarea', full: true },
+    ];
+    if (page === 'Production Records') return [
+      { name: 'quantity', label: 'Total produced', type: 'number', min: 0, required: true },
+      { name: 'okQuantity', label: 'OK quantity', type: 'number', min: 0, required: true },
+      { name: 'rejectedQuantity', label: 'Rejected quantity', type: 'number', min: 0, required: true },
+      { name: 'reworkQuantity', label: 'Rework quantity', type: 'number', min: 0, required: true },
+      { name: 'shift', label: 'Shift', required: true },
+      { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+    ];
+    return null;
+  }
+  const editFields = getEditFields();
 
   async function create(e) {
     e.preventDefault();
@@ -167,7 +249,95 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
         <h3>{page} <span className="count">{data[cfg.endpoint]?.total ?? items.length}</span></h3>
         <p className="muted">Manage real manufacturing records directly in your workspace. All requests use authenticated APIs.</p>
       </section>
-      {canCreate && (
+      {canCreate && page === 'Dispatches' && (
+        <form
+          className="panel form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = e.currentTarget;
+            const d = Object.fromEntries(new FormData(f));
+            d.quantity = Number(d.quantity || dispatchQty);
+            if (!d.orderId) delete d.orderId;
+            if (!d.batchId) delete d.batchId;
+            if (await submit('/dispatches', d)) {
+              f.reset();
+              setDispatchOrderId('');
+              setDispatchQty('');
+            }
+          }}
+        >
+          <h3>Create Dispatch (Link Sales Order → Auto-Fill Product, Qty &amp; Rate)</h3>
+          <div className="form-grid">
+            <label>
+              Link Sales Order
+              <SearchSelect
+                request={request}
+                lookup={false}
+                name="orderId"
+                value={dispatchOrderId}
+                onChange={(e) => {
+                  setDispatchOrderId(e.target.value);
+                  const so = lists.salesorder.find((o) => String(o._id) === String(e.target.value));
+                  if (so) setDispatchQty(String(so.remainingQuantity ?? so.quantity ?? ''));
+                }}
+              >
+                <option value="">Select Sales Order (auto-fills product &amp; qty)</option>
+                {lists.salesorder.map((o) => (
+                  <option key={o._id} value={o._id}>
+                    {o.orderNumber} · {o.productName || resolveProd(prodMap, o.productId)} · Qty {o.quantity}
+                  </option>
+                ))}
+              </SearchSelect>
+            </label>
+            <label>
+              Production Batch (optional — enforces final QC gate)
+              <SearchSelect request={request} lookup={false} name="batchId">
+                <option value="">Direct from Sales Order (no batch)</option>
+                {lists.batch
+                  .filter((b) => !dispatchOrderId || String(b.orderId) === String(dispatchOrderId))
+                  .map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.batchNumber} · {b.productName || resolveProd(prodMap, b.productId)}
+                    </option>
+                  ))}
+              </SearchSelect>
+            </label>
+            <label>
+              Dispatch Number (auto if blank)
+              <input name="dispatchNumber" placeholder="Auto e.g. DSP-2026-001" />
+            </label>
+            <label>
+              Dispatch Quantity *
+              <input
+                name="quantity"
+                type="number"
+                min="1"
+                required
+                value={dispatchQty}
+                onChange={(e) => setDispatchQty(e.target.value)}
+              />
+            </label>
+            <label>
+              Vehicle / LR Number
+              <input name="vehicleNumber" placeholder="GJ-01-XX-1234" />
+            </label>
+            <label>
+              Notes
+              <input name="notes" placeholder="Packing list / transporter notes" />
+            </label>
+          </div>
+          {dispatchSelectedSO && (
+            <p className="selected-product-info" style={{ marginBottom: 14 }}>
+              <strong>Auto-loaded from {dispatchSelectedSO.orderNumber}:</strong>{' '}
+              {dispatchSelectedSO.customerName || custMap.get(String(dispatchSelectedSO.customerId))?.name || 'Customer'} ·{' '}
+              {dispatchSelectedSO.productName || resolveProd(prodMap, dispatchSelectedSO.productId)} ·{' '}
+              Ordered: {dispatchSelectedSO.quantity} · Rate: {money(dispatchSelectedSO.unitPrice || 0)}
+            </p>
+          )}
+          <button className="primary" disabled={busy}><Plus size={16} /> {busy ? 'Saving…' : 'Create Dispatch'}</button>
+        </form>
+      )}
+      {canCreate && page !== 'Dispatches' && (
         <form className="panel form" onSubmit={create}>
           <h3>Create {page.slice(0, -1)}</h3>
           <div className="form-grid">
@@ -202,8 +372,15 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                       request={request}
                       name={key}
                       required={required}
+                      value={page === 'Production Batches' && key === 'productId' && batchSelectedOrder ? String(batchSelectedOrder.productId) : undefined}
                       disabled={page === 'Production Records' && kind === 'setupstep' && !selectedBatch}
-                      onChange={page === 'Production Records' && kind === 'batch' ? (e) => setSelectedBatchId(e.target.value) : undefined}
+                      onChange={
+                        page === 'Production Records' && kind === 'batch'
+                          ? (e) => setSelectedBatchId(e.target.value)
+                          : page === 'Production Batches' && key === 'orderId'
+                            ? (e) => setSelectedOrderId(e.target.value)
+                            : undefined
+                      }
                     >
                       <option value="">Select {title.toLowerCase()}</option>
                       {(kind === 'setupstep' ? productSetupSteps : lists[kind]).map((x) => <option key={x._id} value={x._id}>{names[kind](x)}</option>)}
@@ -231,7 +408,12 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                 </label>
                 {page === 'Production Records' && key === 'batchId' && selectedBatch && (
                   <div className="selected-product-info" role="status">
-                    <strong>Selected product:</strong> {selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku || 'No SKU'})` : 'Product not found'} <span>· Batch: {selectedBatch.batchNumber}</span>
+                    <strong>Selected product:</strong> {selectedBatch.productName || selectedProduct?.name || 'Product'} <span>· Batch: {selectedBatch.batchNumber}</span>
+                  </div>
+                )}
+                {page === 'Production Batches' && key === 'orderId' && batchSelectedOrder && (
+                  <div className="selected-product-info" role="status">
+                    <strong>Auto-loaded from {batchSelectedOrder.orderNumber}:</strong> {batchSelectedOrder.productName || resolveProd(prodMap, batchSelectedOrder.productId)} · Qty {batchSelectedOrder.quantity || batchSelectedOrder.orderedQuantity}
                   </div>
                 )}
                 {page === 'Production Records' && key === 'setupStepId' && selectedBatch && !selectedRouting && (
@@ -295,7 +477,20 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
             <tbody>
               {items.map((x) => (
                 <tr key={x._id}>
-                  <td><strong>{label(x)}</strong><small style={{ display: 'block', opacity: 0.6 }}>{x._id}</small></td>
+                  <td>
+                    <strong>{label(x)}</strong>
+                    <small style={{ display: 'block', opacity: 0.72 }}>
+                      {page === 'Sales Orders' && `${x.customerName || custMap.get(String(x.customerId))?.name || 'Customer'} · ${x.productName || resolveProd(prodMap, x.productId)}`}
+                      {page === 'Dispatches' && `${x.orderNumber ? 'SO: ' + x.orderNumber + ' · ' : ''}${x.productName || resolveProd(prodMap, x.productId)} · Qty ${x.quantity}`}
+                      {page === 'Production Batches' && `${x.productName || resolveProd(prodMap, x.productId)}${x.orderNumber ? ' · ' + x.orderNumber : ''}`}
+                      {page === 'Production Records' && `${x.batchNumber || ''}${x.productName ? ' · ' + x.productName : ''}`}
+                      {page === 'Material Lots' && `${x.materialName || ''} · Qty ${x.quantity}`}
+                      {page === 'Drawings' && `${x.productName || resolveProd(prodMap, x.productId)}`}
+                      {page === 'Customers' && (x.customerCode || x.gstin || x.state || 'Customer')}
+                      {page === 'Machines' && (x.code || x.location || 'Machine')}
+                      {page === 'Operators' && (x.employeeCode || 'Operator')}
+                    </small>
+                  </td>
                   <td>
                     {x.qcStatus || x.status || x.overallResult || x.customerCode || x.code || x.revisions?.map((r) => r.revision).join(', ') || '—'}
                     {page === 'Sales Orders' && (
@@ -386,6 +581,27 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                           </button>
                         </>
                       )}
+                      {canModify && editFields && (
+                        <button type="button" className="small" onClick={() => setEditing(x)} title="Edit record">
+                          <Pencil size={13} /> Edit
+                        </button>
+                      )}
+                      {canModify && (
+                        <button
+                          type="button"
+                          className="small"
+                          style={{ color: '#b91c1c' }}
+                          disabled={busy}
+                          title="Delete record"
+                          onClick={() => {
+                            if (window.confirm(`Delete "${label(x)}"? This cannot be undone.`)) {
+                              action(`/${cfg.endpoint}/${x._id}`, undefined, 'DELETE');
+                            }
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -395,6 +611,17 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
         </div>
         {!items.length && <p className="muted">No records yet. Use the form above to create the first one.</p>}
       </section>
+      <EditRecordModal
+        open={Boolean(editing && editFields)}
+        title={`Edit ${page.slice(0, -1)}`}
+        fields={editFields || []}
+        initial={editing || {}}
+        busy={busy}
+        onClose={() => setEditing(null)}
+        onSave={async (payload) => {
+          if (await submit(`/${cfg.endpoint}/${editing._id}`, payload, 'PATCH')) setEditing(null);
+        }}
+      />
     </>
   );
 }
@@ -409,6 +636,7 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
   const [balances, setBalances] = useState({});
   const [jwQty, setJwQty] = useState('');
   const [jwRate, setJwRate] = useState('');
+  const [editing, setEditing] = useState(null);
 
   async function create(e) {
     e.preventDefault();
@@ -557,6 +785,16 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
                           >
                             <Printer size={13} />
                           </button>
+                          {(canCreate || canMove) && (
+                            <button type="button" className="small" onClick={() => setEditing(x)} title="Edit job work order">
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                          {canCreate && (
+                            <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} title="Delete job work order" onClick={() => { if (window.confirm(`Delete Job Work Order ${x.orderNumber}?`)) submit(`/jobworkorders/${x._id}`, undefined, 'DELETE'); }}>
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                         {balances[x._id] && <small style={{ display: 'block' }}>In: {balances[x._id].inward} · Out: {balances[x._id].outward} · On site: {balances[x._id].balance}</small>}
                       </td>
@@ -571,6 +809,24 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
           </table>
         </div>
       </section>
+      <EditRecordModal
+        open={Boolean(editing)}
+        title="Edit Job Work Order"
+        fields={[
+          { name: 'orderNumber', label: 'Order number', required: true },
+          { name: 'orderedQuantity', label: 'Ordered quantity', type: 'number', min: 1, required: true },
+          { name: 'unitPrice', label: 'Rate per unit (₹)', type: 'decimal', min: 0 },
+          { name: 'status', label: 'Status', type: 'select', options: ['open', 'in_progress', 'completed', 'closed', 'cancelled'].map((s) => ({ value: s, label: s })) },
+          { name: 'processDescription', label: 'Process description', full: true },
+          { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+        ]}
+        initial={editing || {}}
+        busy={busy}
+        onClose={() => setEditing(null)}
+        onSave={async (payload) => {
+          if (await submit(`/jobworkorders/${editing._id}`, payload, 'PATCH')) setEditing(null);
+        }}
+      />
     </>
   );
 }
@@ -717,22 +973,86 @@ export function SerialInspectionPage({ data, user, busy, submit, request, compan
 
 export function ProductMasterPage({ data, user, busy, submit, request }) {
   const products = data.products?.items || [], machines = data.machines?.items || [], routings = data.processroutings?.items || [], templates = data.qctemplates?.items || [];
-  const [productId, setProductId] = useState(''), [revision, setRevision] = useState('A'), [steps, setSteps] = useState([{ name: 'CNC Machining', operationType: 'machining', machineId: '' }, { name: 'VDM / Deburring', operationType: 'vdm', machineId: '' }, { name: 'Final QC', operationType: 'qc', machineId: '' }]);
+  const company = data.company?.company || null;
+  const categoryMap = useMemo(() => getCategoryMap(company), [company]);
+  const [catFilter, setCatFilter] = useState('all');
+  const [productId, setProductId] = useState(''), [selectedProdMeta, setSelectedProdMeta] = useState(null);
+  const [revision, setRevision] = useState('A'), [steps, setSteps] = useState([{ name: 'CNC Machining', operationType: 'machining', machineId: '' }, { name: 'VDM / Deburring', operationType: 'vdm', machineId: '' }, { name: 'Final QC', operationType: 'qc', machineId: '' }]);
   const [stage, setStage] = useState('final'), [stepId, setStepId] = useState(''), [qcRevision, setQcRevision] = useState('A'), [params, setParams] = useState([{ parameterName: 'Diameter', nominal: '20', lowerTolerance: '19.95', upperTolerance: '20.05', instrument: 'Vernier', unit: 'mm' }]);
   const canRoute = PROD_ROLES.includes(user.role), canQC = ['owner', 'admin', 'quality_manager'].includes(user.role);
-  const chosenRoutings = routings.filter((x) => x.productId === productId);
+  const chosenRoutings = routings.filter((x) => String(x.productId) === String(productId));
+  const filteredProducts = useMemo(
+    () => (catFilter === 'all' ? products : products.filter((p) => String(p.category || '') === catFilter)),
+    [products, catFilter],
+  );
+  const productLookup = catFilter === 'all' ? 'products' : `products?category=${encodeURIComponent(catFilter)}`;
   const update = (setter, i, k, v) => setter((a) => a.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   async function saveRouting(e) { e.preventDefault(); await submit('/processroutings', { productId, revision, steps: steps.map((s) => ({ ...s, machineId: s.machineId || null })) }); }
   async function saveQC(e) { e.preventDefault(); await submit('/qctemplates', { productId, inspectionType: stage, setupStepId: stage === 'in_process' && stepId ? stepId : null, revision: qcRevision, parameters: params.map((p) => ({ ...p, nominal: Number(p.nominal), lowerTolerance: Number(p.lowerTolerance), upperTolerance: Number(p.upperTolerance) })) }); }
   return (
     <>
-      <section className="panel"><h3>Product Master · Routings &amp; QC specifications</h3><p className="muted">Define product setups and inspection limits once. Use new revisions for changes; existing batches keep their original routing and specifications.</p><label>Choose product<SearchSelect request={request} value={productId} onChange={(e) => { setProductId(e.target.value); setStepId(''); }}><option value="">Select product</option>{products.map((p) => <option key={p._id} value={p._id}>{p.sku} · {p.name}</option>)}</SearchSelect></label></section>
+      <section className="panel">
+        <h3>Product Master · Routings &amp; QC specifications</h3>
+        <p className="muted">Define product setups and inspection limits once. Search works across all 2,000+ products — filter by category below if needed.</p>
+        <div className="form-grid" style={{ marginTop: 10 }}>
+          <label>
+            Filter by Item Category
+            <select
+              value={catFilter}
+              onChange={(e) => {
+                setCatFilter(e.target.value);
+                setProductId('');
+                setSelectedProdMeta(null);
+                setStepId('');
+              }}
+            >
+              <option value="all">All Categories (Search all products)</option>
+              <option value="manufactured">In-house manufactured products</option>
+              <option value="customer_owned">Customer-supplied material / component</option>
+              {Object.entries(categoryMap)
+                .filter(([k]) => !['manufactured', 'customer_owned'].includes(k))
+                .map(([k, label]) => (
+                  <option key={k} value={k}>{label}</option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Choose Product (type name or SKU)
+            <SearchSelect
+              key={productLookup}
+              request={request}
+              name="productId"
+              lookup={productLookup}
+              createType="product"
+              createDefaults={{ category: catFilter !== 'all' ? catFilter : 'manufactured' }}
+              value={productId}
+              onChange={(e) => {
+                const pid = e.target.value;
+                setProductId(pid);
+                setStepId('');
+                const found = products.find((p) => String(p._id) === String(pid));
+                setSelectedProdMeta(found || null);
+              }}
+            >
+              <option value="">Type to search any product (e.g. Screw Jack)…</option>
+              {filteredProducts.map((p) => (
+                <option key={p._id} value={p._id}>{p.sku} · {p.name}</option>
+              ))}
+            </SearchSelect>
+          </label>
+        </div>
+        {productId && selectedProdMeta && (
+          <p className="selected-product-info" style={{ marginTop: 8 }}>
+            <strong>Selected:</strong> {selectedProdMeta.name} ({selectedProdMeta.sku}) · {categoryMap[selectedProdMeta.category] || selectedProdMeta.category}
+          </p>
+        )}
+      </section>
       {productId && (
         <>
           {canRoute && <form className="panel form" onSubmit={saveRouting}><h3>New routing revision</h3><label>Routing revision<input required value={revision} onChange={(e) => setRevision(e.target.value)} /></label><div className="tablewrap"><table><thead><tr><th>#</th><th>Setup</th><th>Type</th><th>Machine (optional)</th><th></th></tr></thead><tbody>{steps.map((st, i) => <tr key={i}><td>{i + 1}</td><td><input required value={st.name} onChange={(e) => update(setSteps, i, 'name', e.target.value)} /></td><td><SearchSelect request={request} value={st.operationType} onChange={(e) => update(setSteps, i, 'operationType', e.target.value)}>{['machining', 'vdm', 'qc', 'other'].map((t) => <option key={t}>{t}</option>)}</SearchSelect></td><td><SearchSelect request={request} value={st.machineId} onChange={(e) => update(setSteps, i, 'machineId', e.target.value)}><option value="">Manual / unassigned</option>{machines.map((m) => <option key={m._id} value={m._id}>{m.name}</option>)}</SearchSelect></td><td><button className="small" type="button" disabled={steps.length === 1} onClick={() => setSteps((a) => a.filter((_, j) => i !== j))}>Remove</button></td></tr>)}</tbody></table></div><button type="button" className="small" onClick={() => setSteps((a) => [...a, { name: '', operationType: 'machining', machineId: '' }])}>+ Setup</button> <button className="primary" disabled={busy}>Save routing</button></form>}
-          <section className="panel"><h3>Saved routings</h3>{chosenRoutings.map((r) => <p key={r._id}><b>Revision {r.revision}</b> · {r.steps.map((s) => s.name).join(' → ')} {r.locked ? '(in use; immutable)' : ''}</p>)}{!chosenRoutings.length && <p className="muted">No routings yet.</p>}</section>
+          <section className="panel"><h3>Saved routings</h3>{chosenRoutings.map((r) => <div key={r._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}><span><b>Revision {r.revision}</b> · {r.steps.map((s) => s.name).join(' → ')} {r.locked ? '(in use; immutable)' : ''}</span>{canRoute && !r.locked && <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => { if (window.confirm(`Delete routing Rev ${r.revision}?`)) submit(`/processroutings/${r._id}`, undefined, 'DELETE'); }}>Delete</button>}</div>)}{!chosenRoutings.length && <p className="muted">No routings yet.</p>}</section>
           {canQC && <form className="panel form" onSubmit={saveQC}><h3>New QC specification template</h3><div className="form-grid"><label>Inspection stage<SearchSelect request={request} value={stage} onChange={(e) => setStage(e.target.value)}><option value="incoming">Incoming</option><option value="in_process">In-process</option><option value="final">Final</option></SearchSelect></label><label>Setup (optional)<SearchSelect request={request} disabled={stage !== 'in_process'} value={stepId} onChange={(e) => setStepId(e.target.value)}><option value="">General</option>{chosenRoutings.flatMap((r) => r.steps.map((st) => <option key={st._id} value={st._id}>{r.revision} · {st.name}</option>))}</SearchSelect></label><label>Template revision<input value={qcRevision} onChange={(e) => setQcRevision(e.target.value)} required /></label></div><div className="tablewrap"><table><thead><tr>{['Parameter', 'Nominal', 'Lower', 'Upper', 'Instrument', 'Unit', ''].map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{params.map((p, i) => <tr key={i}>{['parameterName', 'nominal', 'lowerTolerance', 'upperTolerance', 'instrument', 'unit'].map((k) => <td key={k}><input required style={{ minWidth: 90 }} type={['nominal', 'lowerTolerance', 'upperTolerance'].includes(k) ? 'number' : 'text'} step="any" value={p[k]} onChange={(e) => update(setParams, i, k, e.target.value)} /></td>)}<td><button className="small" type="button" disabled={params.length === 1} onClick={() => setParams((a) => a.filter((_, j) => i !== j))}>×</button></td></tr>)}</tbody></table></div><button className="small" type="button" onClick={() => setParams((a) => [...a, { parameterName: '', nominal: '', lowerTolerance: '', upperTolerance: '', instrument: '', unit: 'mm' }])}>+ Parameter</button> <button className="primary" disabled={busy}>Save QC template</button></form>}
-          <section className="panel"><h3>Saved QC templates</h3>{templates.filter((t) => t.productId === productId).map((t) => <p key={t._id}><b>{t.inspectionType} · Revision {t.revision}</b> · {t.parameters.map((p) => `${p.parameterName} (${p.lowerTolerance}–${p.upperTolerance})`).join(', ')}</p>)}</section>
+          <section className="panel"><h3>Saved QC templates</h3>{templates.filter((t) => String(t.productId) === String(productId)).map((t) => <div key={t._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}><span><b>{t.inspectionType} · Revision {t.revision}</b> · {t.parameters.map((p) => `${p.parameterName} (${p.lowerTolerance}–${p.upperTolerance})`).join(', ')}</span>{canQC && !t.locked && <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => { if (window.confirm(`Delete QC template Rev ${t.revision}?`)) submit(`/qctemplates/${t._id}`, undefined, 'DELETE'); }}>Delete</button>}</div>)}</section>
         </>
       )}
     </>
@@ -915,23 +1235,73 @@ export function ToolroomPage({ data, user, busy, submit, request, company = null
 
 export function PlanningPage({ page, data, user, submit, request, busy, setError, company = null }) {
   const [formVersion, setFormVersion] = useState(0);
+  const [woOrderType, setWoOrderType] = useState('sales');
+  const [woOrderId, setWoOrderId] = useState('');
+  const [woProductId, setWoProductId] = useState('');
+  const [woQty, setWoQty] = useState('');
+  const [woBomId, setWoBomId] = useState('');
+  const [woRoutingId, setWoRoutingId] = useState('');
+  const [editing, setEditing] = useState(null);
+
+  const products = data.products?.items || [], warehouses = data.warehouses?.items || [], suppliers = data.suppliers?.items || [];
+  const prodMap = useMemo(() => new Map(products.map((p) => [String(p._id), p])), [products]);
+  const boms = data.manufacturingboms?.items || [];
+  const routings = data.processroutings?.items || [];
+
   if (page === 'Manufacturing BOM') {
     return <ManufacturingBOMBuilder data={data} submit={submit} request={request} busy={busy} setError={setError} company={company} />;
   }
   if (page === 'Procurement Planning') {
+    const reqRows = data['procurement/requirements']?.items || [];
     return (
       <section className="panel">
         <h3>Order-driven procurement requirements</h3>
         <p className="muted">Indicative shortage per order. Stock is shared and not reserved; confirm available-to-promise before buying.</p>
-        <div className="tablewrap"><table><thead><tr><th>Order</th><th>Material</th><th>Required</th><th>Available</th><th>Shortage</th></tr></thead><tbody>{(data['procurement/requirements']?.items || []).map((r, i) => <tr key={i}><td>{r.orderNumber} ({r.orderType})</td><td>{(data.products?.items || []).find((p) => p._id === r.productId)?.name || r.productId}</td><td>{r.required}</td><td>{r.available}</td><td>{r.shortage}</td></tr>)}</tbody></table></div>
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th>Order</th><th>Material / SKU</th><th>Required</th><th>Available</th><th>Shortage</th></tr></thead>
+            <tbody>
+              {reqRows.map((r, i) => (
+                <tr key={i}>
+                  <td><strong>{r.orderNumber}</strong> <span className="pill">{r.orderType}</span></td>
+                  <td><strong>{resolveProd(prodMap, r.productId, r.productName, r.productSku)}</strong></td>
+                  <td className="num">{r.required} {r.productUnit || r.unit || ''}</td>
+                  <td className="num">{r.available}</td>
+                  <td className={`num ${r.shortage > 0 ? 'danger' : 'positive'}`}><strong>{r.shortage}</strong></td>
+                </tr>
+              ))}
+              {!reqRows.length && <tr><td colSpan="5" className="muted">No open order shortages detected.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </section>
     );
   }
-  const products = data.products?.items || [], warehouses = data.warehouses?.items || [], suppliers = data.suppliers?.items || [];
   const requisitions = (data.materialrequisitions?.items || []).filter((r) => ['pending', 'partial', 'awaiting_procurement'].includes(r.status) && Number(r.issuedQuantity || 0) < Number(r.quantity));
   const orders = [...(data.salesorders?.items || []).map((x) => ({ ...x, orderType: 'sales' })), ...(data.jobworkorders?.items || []).map((x) => ({ ...x, orderType: 'jobwork' }))];
   const endpoints = { 'Material Requisitions': 'materialrequisitions', 'Material Indents': 'materialindents', 'Material Issues': 'materialissues', 'Manufacturing BOM': 'manufacturingboms', 'Work Orders': 'manufacturingworkorders', 'Job Work Scrap': 'jobworkscrap' };
   const endpoint = endpoints[page], rows = data[endpoint]?.items || [];
+  const filteredWoOrders = orders.filter((o) => o.orderType === woOrderType);
+  const selectedWoOrder = orders.find((o) => String(o._id) === String(woOrderId));
+  const onSelectWoOrder = (orderId) => {
+    setWoOrderId(orderId);
+    const ord = orders.find((o) => String(o._id) === String(orderId));
+    if (!ord) {
+      setWoProductId('');
+      setWoQty('');
+      setWoBomId('');
+      setWoRoutingId('');
+      return;
+    }
+    const pid = String(ord.productId?._id || ord.productId || '');
+    setWoOrderType(ord.orderType);
+    setWoProductId(pid);
+    setWoQty(String(ord.quantity || ord.orderedQuantity || ''));
+    const matchBom = boms.find((b) => String(b.productId?._id || b.productId) === pid);
+    const matchRouting = routings.find((r) => String(r.productId?._id || r.productId) === pid);
+    setWoBomId(matchBom ? String(matchBom._id) : '');
+    setWoRoutingId(matchRouting ? String(matchRouting._id) : '');
+  };
   const choice = (items, fn = (x) => x.name) => <><option value="">Select</option>{items.map((x) => <option key={x._id} value={x._id}>{fn(x)}</option>)}</>;
   const field = (name, label, type = 'text', required = true) => <label key={name}>{label}<input name={name} type={type} required={required} min={type === 'number' ? 0 : undefined} /></label>;
   const pick = (name, label, items, fn, required = true) => <label key={name}>{label}<SearchSelect request={request} key={name === 'requisitionId' ? items.map((x) => x._id).join(',') : name} name={name} required={required}>{choice(items, fn)}</SearchSelect></label>;
@@ -976,13 +1346,168 @@ export function PlanningPage({ page, data, user, submit, request, busy, setError
           {page === 'Material Indents' && <>{field('number', 'Indent number')}{pick('requisitionId', 'Against requisition (optional)', requisitions, (x) => `${x.number} · ${x.quantity - (x.issuedQuantity || 0)} remaining`, false)}{pick('productId', 'Item', products, (x) => x.name + ' · ' + x.sku)}{field('quantity', 'Purchase quantity', 'number')}{pick('supplierId', 'Suggested supplier', suppliers, (x) => x.name, false)}{pick('warehouseId', 'Warehouse', warehouses, (x) => x.name, false)}</>}
           {page === 'Material Issues' && <>{field('number', 'Issue slip number')}{pick('requisitionId', 'Against requisition (optional)', requisitions, (x) => `${x.number} · ${x.quantity - (x.issuedQuantity || 0)} remaining`, false)}{pick('productId', 'Stock item', products, (x) => x.name + ' · ' + x.sku)}{pick('warehouseId', 'Issuing warehouse', warehouses, (x) => x.name)}{field('quantity', 'Issue quantity', 'number')}{pick('issuedTo', 'Issue to employee', data['employees/options']?.items || [], (x) => x.name)}{field('shift', 'Shift', 'text', false)}</>}
           {page === 'Manufacturing BOM' && <>{pick('productId', 'Finished product', products, (x) => x.name + ' · ' + x.sku)}{field('revision', 'BOM revision')}{pick('materialProductId', 'Material SKU (optional)', products, (x) => x.name + ' · ' + x.sku, false)}{field('quantityPerUnit', 'Material per finished part', 'number', false)}{field('wastagePercent', 'Wastage %', 'number', false)}{field('operationName', 'First operation name')}<label>Operation type<SearchSelect request={request} name="operationType"><option value="machining">Machining</option><option value="manual">Manual</option><option value="qc">QC</option><option value="other">Other</option></SearchSelect></label>{field('cycleMinutes', 'Cycle minutes', 'number', false)}<label>Full materials JSON (optional)<textarea name="materialsJson" rows="3" placeholder='[ {"productId":"...","quantityPerUnit":2,"wastagePercent":5} ]' /></label><label>Full operations JSON (optional)<textarea name="operationsJson" rows="5" placeholder='[ {"name":"CNC","operationType":"machining","cycleMinutes":3} ]' /></label></>}
-          {page === 'Work Orders' && <>{field('number', 'Manufacturing work order number')}<label>Order type<SearchSelect request={request} name="orderType"><option value="jobwork">Job Work</option><option value="sales">Sales</option></SearchSelect></label>{pick('orderId', 'Linked order', orders, (x) => x.orderNumber)}{pick('productId', 'Finished product', products, (x) => x.name + ' · ' + x.sku)}{field('quantity', 'Work order quantity', 'number')}{pick('bomId', 'BOM revision', data.manufacturingboms?.items || [], (x) => x.revision, false)}{pick('routingId', 'Process routing', data.processroutings?.items || [], (x) => x.revision, false)}{field('plannedStart', 'Planned start', 'date', false)}{field('dueDate', 'Due date', 'date', false)}</>}
+          {page === 'Work Orders' && (
+            <>
+              {field('number', 'Manufacturing work order number')}
+              <label>
+                Order type
+                <select
+                  name="orderType"
+                  value={woOrderType}
+                  onChange={(e) => {
+                    setWoOrderType(e.target.value);
+                    setWoOrderId('');
+                    setWoProductId('');
+                    setWoQty('');
+                    setWoBomId('');
+                    setWoRoutingId('');
+                  }}
+                >
+                  <option value="sales">Sales Order</option>
+                  <option value="jobwork">Job Work Order</option>
+                </select>
+              </label>
+              <label>
+                Linked order (auto-loads product, qty, BOM &amp; routing)
+                <SearchSelect
+                  request={request}
+                  lookup={false}
+                  name="orderId"
+                  required
+                  value={woOrderId}
+                  onChange={(e) => onSelectWoOrder(e.target.value)}
+                >
+                  <option value="">Select {woOrderType === 'sales' ? 'Sales Order' : 'Job Work Order'}</option>
+                  {filteredWoOrders.map((x) => (
+                    <option key={x._id} value={x._id}>
+                      {x.orderNumber} · {x.productName || resolveProd(prodMap, x.productId)} · Qty {x.quantity || x.orderedQuantity}
+                    </option>
+                  ))}
+                </SearchSelect>
+              </label>
+              <label>
+                Finished product (auto-filled from order)
+                <SearchSelect
+                  request={request}
+                  name="productId"
+                  lookup="products"
+                  required
+                  value={woProductId}
+                  onChange={(e) => setWoProductId(e.target.value)}
+                >
+                  <option value="">Select product</option>
+                  {selectedWoOrder && !products.some((p) => String(p._id) === String(selectedWoOrder.productId)) && (
+                    <option value={String(selectedWoOrder.productId)}>
+                      {selectedWoOrder.productName || 'Order Product'}{selectedWoOrder.productSku ? ` · ${selectedWoOrder.productSku}` : ''}
+                    </option>
+                  )}
+                  {products.map((x) => (
+                    <option key={x._id} value={x._id}>{x.name} · {x.sku}</option>
+                  ))}
+                </SearchSelect>
+              </label>
+              <label>
+                Work order quantity
+                <input name="quantity" type="number" min="1" required value={woQty} onChange={(e) => setWoQty(e.target.value)} />
+              </label>
+              <label>
+                BOM revision (auto-matched)
+                <select name="bomId" value={woBomId} onChange={(e) => setWoBomId(e.target.value)}>
+                  <option value="">None / Select BOM</option>
+                  {boms
+                    .filter((b) => !woProductId || String(b.productId) === String(woProductId))
+                    .map((b) => (
+                      <option key={b._id} value={b._id}>Rev {b.revision} · {b.productName || resolveProd(prodMap, b.productId)}</option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Process routing (auto-matched)
+                <select name="routingId" value={woRoutingId} onChange={(e) => setWoRoutingId(e.target.value)}>
+                  <option value="">None / Select Routing</option>
+                  {routings
+                    .filter((r) => !woProductId || String(r.productId) === String(woProductId))
+                    .map((r) => (
+                      <option key={r._id} value={r._id}>Rev {r.revision} · {r.productName || resolveProd(prodMap, r.productId)}</option>
+                    ))}
+                </select>
+              </label>
+              {field('plannedStart', 'Planned start', 'date', false)}
+              {field('dueDate', 'Due date', 'date', false)}
+            </>
+          )}
           {page === 'Job Work Scrap' && <>{pick('jobWorkOrderId', 'Job Work Order', data.jobworkorders?.items || [], (x) => x.orderNumber)}{pick('batchId', 'Batch (optional)', data.productionbatches?.items || [], (x) => x.batchNumber, false)}{field('materialDescription', 'Scrap description')}{field('quantity', 'Scrap quantity', 'number')}<label>Unit<SearchSelect request={request} name="unit"><option>kg</option><option>pcs</option><option>gram</option><option>meter</option></SearchSelect></label><label>Scrap type<SearchSelect request={request} name="source"><option value="chips">Machining chips</option><option value="offcuts">Offcuts</option><option value="rejected_parts">Rejected parts</option><option value="other">Other</option></SearchSelect></label><label>Owner<SearchSelect request={request} name="ownership"><option value="customer">Customer-owned</option><option value="factory">Factory-owned by agreement</option></SearchSelect></label>{field('agreementReference', 'Ownership agreement reference', 'text', false)}</>}
         </div>
         <button className="primary" disabled={busy} type="submit">Save {page}</button>
       </form>
       {page === 'Manufacturing BOM' && <section className="panel"><h3>Material planning by order quantity</h3><SearchSelect request={request} value={selectedBom} onChange={(e) => setSelectedBom(e.target.value)}>{choice(rows, (x) => x.revision + ' · ' + (products.find((p) => p._id === x.productId)?.name || ''))}</SearchSelect><button className="small" style={{ marginTop: 10 }} onClick={previewBOM} disabled={!selectedBom}>Calculate requirements</button>{preview && <div className="tablewrap" style={{ marginTop: 12 }}><table><thead><tr><th>Material</th><th>Required</th><th>Available</th><th>To procure</th></tr></thead><tbody>{preview.requirements.map((r, i) => <tr key={i}><td>{products.find((p) => p._id === r.productId)?.name || r.productId}</td><td>{r.required}</td><td>{r.available}</td><td>{r.shortage}</td></tr>)}</tbody></table></div>}</section>}
-      <section className="panel"><h3>Saved records ({rows.length})</h3><div className="tablewrap"><table><thead><tr><th>Reference</th><th>Item / status</th><th>Actions</th></tr></thead><tbody>{rows.map((r) => <tr key={r._id}><td>{r.number || r.revision || r.materialDescription}</td><td>{r.status || r.quantity || '—'}</td><td>{page === 'Material Requisitions' && ['pending', 'awaiting_procurement'].includes(r.status) && STORE_ROLES.includes(user.role) && <button className="small" onClick={() => submit('/materialrequisitions/' + r._id + '/cancel', {}, 'PATCH')}>Cancel</button>}{page === 'Material Indents' && r.status === 'pending' && ['owner', 'admin'].includes(user.role) && <><button className="small" onClick={() => submit('/materialindents/' + r._id + '/decision', { status: 'approved' }, 'PATCH')}>Approve</button><button className="small" onClick={() => submit('/materialindents/' + r._id + '/decision', { status: 'rejected' }, 'PATCH')}>Reject</button></>}{page === 'Material Indents' && r.status === 'approved' && ['owner', 'admin'].includes(user.role) && <button className="small" onClick={async () => { const supplierId = window.prompt('Supplier ID', r.supplierId || ''); const warehouseId = window.prompt('Warehouse ID', r.warehouseId || ''); const unitCost = Number(window.prompt('Unit cost', '0')); if (supplierId && warehouseId) await submit('/materialindents/' + r._id + '/generate-po', { supplierId, warehouseId, unitCost }); }}>Generate PO</button>}</td></tr>)}</tbody></table></div></section>
+      <section className="panel">
+        <h3>Saved records ({rows.length})</h3>
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th>Reference</th><th>Product / Order / Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r._id}>
+                  <td><strong>{r.number || r.revision || r.materialDescription}</strong></td>
+                  <td>
+                    {r.orderNumber ? `${r.orderNumber} · ` : ''}
+                    {r.productName ? `${r.productName} · ` : ''}
+                    {r.quantity != null ? `Qty ${r.quantity} · ` : ''}
+                    <span className="pill">{r.status || 'saved'}</span>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {page === 'Material Requisitions' && ['pending', 'awaiting_procurement'].includes(r.status) && STORE_ROLES.includes(user.role) && <button className="small" onClick={() => submit('/materialrequisitions/' + r._id + '/cancel', {}, 'PATCH')}>Cancel</button>}
+                      {page === 'Material Indents' && r.status === 'pending' && ['owner', 'admin'].includes(user.role) && <><button className="small" onClick={() => submit('/materialindents/' + r._id + '/decision', { status: 'approved' }, 'PATCH')}>Approve</button><button className="small" onClick={() => submit('/materialindents/' + r._id + '/decision', { status: 'rejected' }, 'PATCH')}>Reject</button></>}
+                      {page === 'Material Indents' && r.status === 'approved' && ['owner', 'admin'].includes(user.role) && <button className="small" onClick={async () => { const supplierId = window.prompt('Supplier ID', r.supplierId || ''); const warehouseId = window.prompt('Warehouse ID', r.warehouseId || ''); const unitCost = Number(window.prompt('Unit cost', '0')); if (supplierId && warehouseId) await submit('/materialindents/' + r._id + '/generate-po', { supplierId, warehouseId, unitCost }); }}>Generate PO</button>}
+                      {['Material Requisitions', 'Material Indents', 'Work Orders'].includes(page) && (
+                        <button type="button" className="small" onClick={() => setEditing(r)} title="Edit record"><Pencil size={13} /> Edit</button>
+                      )}
+                      {endpoint && (
+                        <button type="button" className="small" style={{ color: '#b91c1c' }} disabled={busy} title="Delete record" onClick={() => { if (window.confirm(`Delete "${r.number || r.revision || r.materialDescription}"?`)) submit(`/${endpoint}/${r._id}`, undefined, 'DELETE'); }}>
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <EditRecordModal
+        open={Boolean(editing)}
+        title={`Edit ${page.slice(0, -1)}`}
+        fields={
+          page === 'Work Orders'
+            ? [
+                { name: 'number', label: 'Work Order #', required: true },
+                { name: 'quantity', label: 'Quantity', type: 'number', min: 1, required: true },
+                { name: 'status', label: 'Status', type: 'select', options: ['planned', 'released', 'running', 'completed', 'cancelled'].map((s) => ({ value: s, label: s })) },
+                { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+              ]
+            : page === 'Material Requisitions'
+              ? [
+                  { name: 'number', label: 'Requisition #', required: true },
+                  { name: 'department', label: 'Department', required: true },
+                  { name: 'quantity', label: 'Quantity', type: 'number', min: 1, required: true },
+                  { name: 'purpose', label: 'Purpose', type: 'textarea', full: true },
+                ]
+              : [
+                  { name: 'number', label: 'Indent #', required: true },
+                  { name: 'quantity', label: 'Quantity', type: 'number', min: 1, required: true },
+                  { name: 'notes', label: 'Notes', type: 'textarea', full: true },
+                ]
+        }
+        initial={editing || {}}
+        busy={busy}
+        onClose={() => setEditing(null)}
+        onSave={async (payload) => {
+          if (await submit(`/${endpoint}/${editing._id}`, payload, 'PATCH')) setEditing(null);
+        }}
+      />
     </>
   );
 }

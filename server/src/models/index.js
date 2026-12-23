@@ -42,7 +42,18 @@ Stock.schema.index({organizationId:1,productId:1,warehouseId:1},{unique:true});
 export const Movement=model('Movement',new Schema({...org,productId:ref('Product'),warehouseId:ref('Warehouse'),delta:Number,balance:Number,type:{type:String,enum:['adjustment','receipt','transfer_in','transfer_out']},reference:{type:String,default:''},actorId:ref('User')},opts));
 Movement.schema.index({organizationId:1,createdAt:-1});
 const line=new Schema({productId:ref('Product'),quantity:{type:Number,required:true,min:1},received:{type:Number,default:0,min:0},unitCost:{type:Number,required:true,min:0}},{_id:false});
-export const PurchaseOrder=model('PurchaseOrder',new Schema({...org,supplierId:ref('Supplier'),warehouseId:ref('Warehouse'),lines:[line],status:{type:String,enum:['draft','ordered','partial','received','cancelled'],default:'draft'},createdBy:ref('User')},opts));
+export const PurchaseOrder=model('PurchaseOrder',new Schema({...org,poNumber:{type:String,trim:true,default:''},supplierId:ref('Supplier'),warehouseId:ref('Warehouse'),lines:[line],notes:{type:String,default:''},status:{type:String,enum:['draft','ordered','partial','received','cancelled'],default:'draft'},createdBy:ref('User')},opts));
+PurchaseOrder.schema.index({organizationId:1,poNumber:1});
+
+// Atomic sequence counter for gap-free, collision-safe document numbering under 10k+ concurrent users.
+export const SequenceCounter=model('SequenceCounter',new Schema({...org,key:{type:String,required:true,trim:true},seq:{type:Number,default:0}},opts));
+SequenceCounter.schema.index({organizationId:1,key:1},{unique:true});
+
+// First-class Goods Receipt Note (GRN) linking Purchase Order -> GRN -> Purchase Bill.
+const grnLine=new Schema({productId:ref('Product'),orderedQty:{type:Number,default:0,min:0},quantity:{type:Number,required:true,min:1},unitCost:{type:Number,default:0,min:0}},{_id:false});
+export const GoodsReceipt=model('GoodsReceipt',new Schema({...org,grnNumber:str,purchaseOrderId:{type:Schema.Types.ObjectId,ref:'PurchaseOrder',default:null},supplierId:{type:Schema.Types.ObjectId,ref:'Supplier',default:null},warehouseId:ref('Warehouse'),challanNumber:{type:String,trim:true,default:''},receivedDate:{type:Date,default:Date.now},lines:[grnLine],notes:{type:String,default:''},status:{type:String,enum:['received','billed','cancelled'],default:'received'},voucherId:{type:Schema.Types.ObjectId,ref:'Voucher',default:null},actorId:ref('User')},opts));
+GoodsReceipt.schema.index({organizationId:1,grnNumber:1},{unique:true});
+GoodsReceipt.schema.index({organizationId:1,purchaseOrderId:1,createdAt:-1});
 
 // One-time tokens are stored only as SHA-256 hashes, never as plaintext.
 export const AuthToken=model('AuthToken',new Schema({userId:ref('User'),tokenHash:{type:String,required:true,unique:true},purpose:{type:String,enum:['verify','reset'],required:true},expiresAt:{type:Date,required:true}},opts));
@@ -65,8 +76,9 @@ export const Operator=model('Operator',new Schema({...org,name:str,employeeCode:
 Operator.schema.index({organizationId:1,employeeCode:1},{unique:true});
 export const ProductionRecord=model('ProductionRecord',new Schema({...org,batchId:ref('ProductionBatch'),setupStepId:{type:Schema.Types.ObjectId,default:null},machineId:{type:Schema.Types.ObjectId,ref:'Machine',default:null},operatorId:ref('Operator'),quantity:{type:Number,min:0,required:true},okQuantity:{type:Number,min:0,default:0},rejectedQuantity:{type:Number,min:0,default:0},reworkQuantity:{type:Number,min:0,default:0},shift:{type:String,default:''},notes:{type:String,default:''}},opts));
 export const Inspection=model('Inspection',new Schema({...org,batchId:ref('ProductionBatch'),inspectionType:{type:String,enum:['incoming','in_process','final'],required:true},setupStepId:{type:Schema.Types.ObjectId,default:null},qcTemplateId:{type:Schema.Types.ObjectId,ref:'QCTemplate',default:null},qcTemplateSnapshot:{type:Schema.Types.Mixed,default:null},inspectedQuantity:{type:Number,min:1,required:true},populationQuantity:{type:Number,min:1,required:true},samplingMethod:{type:String,default:'manual'},reportNumber:{type:String,default:''},shift:{type:String,default:''},drawingRevision:{type:String,default:''},serialInspections:[{serialNumber:{type:String,required:true},disposition:{type:String,enum:['ok','reject','rework'],required:true},measurements:[{parameterName:String,nominal:Number,lowerTolerance:Number,upperTolerance:Number,instrument:String,actualValue:Number,result:{type:String,enum:['pass','fail']}}]}],okQuantity:{type:Number,min:0,default:0},rejectedQuantity:{type:Number,min:0,default:0},reworkQuantity:{type:Number,min:0,default:0},measurements:[{parameterName:String,lowerTolerance:Number,upperTolerance:Number,actualValue:Number,result:{type:String,enum:['pass','fail']}}],overallResult:{type:String,enum:['pass','fail'],required:true},approvedBy:{type:Schema.Types.ObjectId,ref:'User'},approvedAt:Date,inspectorId:ref('User')},opts));
-export const Dispatch=model('Dispatch',new Schema({...org,batchId:ref('ProductionBatch'),orderId:ref('SalesOrder'),quantity:{type:Number,min:1,required:true},dispatchNumber:str,dispatchedAt:{type:Date,default:Date.now}},opts));
+export const Dispatch=model('Dispatch',new Schema({...org,batchId:{type:Schema.Types.ObjectId,ref:'ProductionBatch',default:null},orderId:{type:Schema.Types.ObjectId,ref:'SalesOrder',default:null},productId:{type:Schema.Types.ObjectId,ref:'Product',default:null},customerId:{type:Schema.Types.ObjectId,ref:'Customer',default:null},unitPrice:{type:Number,default:0,min:0},quantity:{type:Number,min:1,required:true},dispatchNumber:str,vehicleNumber:{type:String,trim:true,default:''},notes:{type:String,default:''},status:{type:String,enum:['dispatched','billed','cancelled'],default:'dispatched'},voucherId:{type:Schema.Types.ObjectId,ref:'Voucher',default:null},dispatchedAt:{type:Date,default:Date.now}},opts));
 Dispatch.schema.index({organizationId:1,dispatchNumber:1},{unique:true});
+Dispatch.schema.index({organizationId:1,orderId:1,createdAt:-1});
 export const AuditLog=model('AuditLog',new Schema({...org,actorId:ref('User'),action:str,entityType:str,entityId:Schema.Types.ObjectId,before:Schema.Types.Mixed,after:Schema.Types.Mixed},opts));
 
 // Customer-owned job work: separate order and custody ledger; no purchase inventory impact.
@@ -151,13 +163,21 @@ User.schema.index({organizationId:1,role:1});
 Supplier.schema.index({organizationId:1,createdAt:-1});
 Customer.schema.index({organizationId:1,createdAt:-1});
 Product.schema.index({organizationId:1,active:1,category:1});
+Product.schema.index({organizationId:1,active:1,name:1});
+Product.schema.index({organizationId:1,createdAt:-1});
 PurchaseOrder.schema.index({organizationId:1,status:1,createdAt:-1});
 SalesOrder.schema.index({organizationId:1,status:1,createdAt:-1});
 JobWorkOrder.schema.index({organizationId:1,status:1,createdAt:-1});
 ProductionBatch.schema.index({organizationId:1,status:1,createdAt:-1});
+ProductionBatch.schema.index({organizationId:1,orderId:1,orderType:1});
 ProductionRecord.schema.index({organizationId:1,batchId:1,createdAt:-1});
+ProductionRecord.schema.index({organizationId:1,batchId:1,setupStepId:1});
 Inspection.schema.index({organizationId:1,batchId:1,overallResult:1});
+Inspection.schema.index({organizationId:1,batchId:1,inspectionType:1,overallResult:1});
+Dispatch.schema.index({organizationId:1,batchId:1});
 MaterialLot.schema.index({organizationId:1,qcStatus:1});
+ProcessRouting.schema.index({organizationId:1,productId:1,active:1});
+ManufacturingBOM.schema.index({organizationId:1,productId:1,active:1,createdAt:-1});
 AuditLog.schema.index({organizationId:1,createdAt:-1});
 
 // Self-learning AI extraction memory per vendor / software layout

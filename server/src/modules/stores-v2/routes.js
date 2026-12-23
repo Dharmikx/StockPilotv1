@@ -36,15 +36,13 @@ const parse = (schema, body) => {
   return r.data;
 };
 
-router.use(
-  asyncRoute(async (req, res, next) => {
-    const comp = await Organization.findById(org(req)).select('featureFlags').lean();
-    if (comp?.featureFlags?.storesV2 === false) {
-      return res.status(403).json({ ok: false, data: null, error: 'Stores v2 module is disabled in company Settings.' });
-    }
-    return next();
-  }),
-);
+router.use((req, res, next) => {
+  const flags = req.featureFlags || {};
+  if (flags.storesV2 === false) {
+    return res.status(403).json({ ok: false, data: null, error: 'Stores v2 module is disabled in company Settings.' });
+  }
+  return next();
+});
 
 // Exported pure helpers for tests
 export function computeReorderPoint(avgDailyUse, leadTimeDays = 7, safetyStock = 10) {

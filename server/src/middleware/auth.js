@@ -3,6 +3,8 @@ import { User, Organization } from '../models/index.js';
 import { bad } from '../lib/errors.js';
 import { cacheGet, cacheSet, cacheDel } from '../lib/cache.js';
 
+const authInflight = new Map();
+
 function expandRoleList(roles) {
   const set = new Set(roles);
   if (set.has('production_user')) {
@@ -31,14 +33,21 @@ export async function auth(req, res, next) {
     let cached = await cacheGet(cacheKey);
 
     if (!cached || Number(payload.sessionVersion || 0) !== Number(cached.sessionVersion || 0)) {
-      const [user, company] = await Promise.all([
-        User.findOne({ _id: payload.id, organizationId: payload.organizationId, emailVerified: true })
-          .select('_id organizationId role permissions sessionVersion')
-          .lean(),
-        Organization.findOne({ _id: payload.organizationId, verified: true, status: 'active' })
-          .select('_id featureFlags verified status')
-          .lean(),
-      ]);
+      let pending = authInflight.get(cacheKey);
+      if (!pending) {
+        pending = Promise.all([
+          User.findOne({ _id: payload.id, organizationId: payload.organizationId, emailVerified: true })
+            .select('_id organizationId role permissions sessionVersion')
+            .lean(),
+          Organization.findOne({ _id: payload.organizationId, verified: true, status: 'active' })
+            .select('_id featureFlags verified status')
+            .lean(),
+        ]).finally(() => {
+          authInflight.delete(cacheKey);
+        });
+        authInflight.set(cacheKey, pending);
+      }
+      const [user, company] = await pending;
       if (!user || Number(payload.sessionVersion || 0) !== Number(user.sessionVersion || 0)) {
         bad('Session is no longer valid', 401);
       }
@@ -49,8 +58,9 @@ export async function auth(req, res, next) {
         role: user.role,
         permissions: user.permissions || {},
         sessionVersion: user.sessionVersion || 0,
+        featureFlags: company.featureFlags || {},
       };
-      await cacheSet(cacheKey, cached, 15);
+      void cacheSet(cacheKey, cached, 30);
     }
 
     req.user = {
@@ -59,6 +69,7 @@ export async function auth(req, res, next) {
       role: cached.role,
       permissions: cached.permissions,
     };
+    req.featureFlags = cached.featureFlags || {};
     next();
   } catch (e) {
     next(
