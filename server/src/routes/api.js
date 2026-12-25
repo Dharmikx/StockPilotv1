@@ -16,6 +16,7 @@ import {computeAccruedPayrollToDate} from '../lib/payroll.js';
 import {cached,invalidateOrg} from '../lib/cache.js';
 import {nextSequence} from '../lib/sequence.js';
 import {enrichRecords,buildProductMap} from '../lib/enrich.js';
+import {computeShiftHours,normalizeTimeHHMM,ensureEmployeeForOperator,syncAttendanceFromProduction} from '../lib/peopleSync.js';
 import {CostCategory,CostCentre,Currency} from '../models/finance.js';
 import financeRouter from './finance.js';
 import hrRouter from './hr.js';
@@ -870,7 +871,7 @@ for(const Model of [Customer,Drawing,MaterialLot,Machine,Operator,SalesOrder,Pro
 const audit=async(req,action,entity,doc)=>AuditLog.create({organizationId:org(req),actorId:req.user.id,action,entityType:entity,entityId:doc._id,after:doc.toObject()});
 router.post('/customers',permit('owner','admin','finance_manager','accountant','store_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,customerCode:z.string().trim().max(40).optional().default(''),email:z.string().default(''),phone:z.string().default(''),gstin:z.string().max(20).default(''),state:z.string().max(80).default(''),address:z.string().max(300).default('')}),req.body);const autoCode=d.customerCode||(d.name.replace(/[^a-zA-Z0-9]/g,'').toUpperCase().slice(0,6)||'CUST')+'-'+String(Math.floor(100+Math.random()*900));const doc=await Customer.create({...d,customerCode:autoCode,organizationId:org(req)});await Promise.all([syncSinglePartyLedger(org(req),doc,'customer',{AccountGroup,Ledger,Currency,CostCategory,CostCentre}).catch(()=>{}),audit(req,'create','Customer',doc).catch(()=>{})]);res.status(201).json(doc)}));
 router.post('/machines',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,code:text,location:z.string().default(''),hourlyRate:z.number().min(0).optional().default(0),powerCostPerHour:z.number().min(0).optional().default(0)}),req.body);const doc=await Machine.create({...d,organizationId:org(req)});audit(req,'create','Machine',doc).catch(()=>{});res.status(201).json(doc)}));
-router.post('/operators',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,employeeCode:text,hourlyRate:z.number().min(0).optional().default(0)}),req.body);const doc=await Operator.create({...d,organizationId:org(req)});audit(req,'create','Operator',doc).catch(()=>{});res.status(201).json(doc)}));
+router.post('/operators',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{const d=parse(z.object({name:text,employeeCode:text,hourlyRate:z.number().min(0).optional().default(0)}),req.body);const doc=await Operator.create({...d,organizationId:org(req)});await ensureEmployeeForOperator({organizationId:org(req),operator:doc}).catch(()=>{});audit(req,'create','Operator',doc).catch(()=>{});res.status(201).json(doc)}));
 router.post('/materiallots',permit('owner','admin','store_user'),asyncRoute(async(req,res)=>{
  const d=parse(z.object({lotNumber:text,materialName:text,quantity:z.number().positive(),supplierId:id.optional(),orderType:z.enum(['sales','jobwork','na']).default('na'),orderId:id.optional()}),req.body);
  if(d.supplierId)await owned(Supplier,d.supplierId,org(req));
@@ -919,29 +920,39 @@ router.post('/productionbatches',permit('owner','admin','production_user'),async
  if(d.routingId){const routing=await owned(ProcessRouting,d.routingId,org(req));await SetupExecution.insertMany(routing.steps.map((step,i)=>({organizationId:org(req),batchId:doc._id,routingId:routing._id,setupStepId:step._id,sequence:i,receivedQuantity:i===0?d.plannedQuantity:0})));await ProcessRouting.updateOne({_id:routing._id},{$set:{locked:true}})}
  await audit(req,'create','ProductionBatch',doc);res.status(201).json(doc)}));
 router.post('/productionrecords',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{
- const d=parse(z.object({batchId:id,setupStepId:id.optional(),machineId:id.optional(),operatorId:id,quantity:z.number().int().min(0),okQuantity:z.number().int().min(0),rejectedQuantity:z.number().int().min(0),reworkQuantity:z.number().int().min(0),shift:text,notes:z.string().default('')}),req.body);
+ const d=parse(z.object({batchId:id,setupStepId:id.optional(),machineId:id.optional(),operatorId:id,recordDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/,'Use YYYY-MM-DD').optional(),inTime:z.string().trim().min(1,'In time is required'),outTime:z.string().trim().min(1,'Out time is required'),quantity:z.number().int().min(0),okQuantity:z.number().int().min(0),rejectedQuantity:z.number().int().min(0),reworkQuantity:z.number().int().min(0),shift:text,notes:z.string().default('')}),req.body);
+ const normIn=normalizeTimeHHMM(d.inTime),normOut=normalizeTimeHHMM(d.outTime);
+ if(!normIn||!normOut)bad('Enter valid In Time and Out Time (e.g. 09:00 and 21:00)',422);
+ const recordDate=d.recordDate||new Date().toISOString().slice(0,10);
+ const {totalHours,overtimeHours}=computeShiftHours(normIn,normOut,8);
  try{splitQuantities(d.quantity,d.okQuantity,d.rejectedQuantity,d.reworkQuantity)}catch(e){bad(e.message,422)}
- const batch=await owned(ProductionBatch,d.batchId,org(req));if(d.machineId)await owned(Machine,d.machineId,org(req));if(!d.machineId&&!batch.routingId)bad('Machine required for legacy production records',422);await owned(Operator,d.operatorId,org(req));
+ const batch=await owned(ProductionBatch,d.batchId,org(req));if(d.machineId)await owned(Machine,d.machineId,org(req));if(!d.machineId&&!batch.routingId)bad('Machine required for legacy production records',422);
+ const operator=await owned(Operator,d.operatorId,org(req));
+ const recData={...d,recordDate,inTime:normIn,outTime:normOut,hoursWorked:totalHours,overtimeHours,attendanceSynced:false,organizationId:org(req)};
  if(batch.routingId){
   if(!d.setupStepId)bad('Choose a routing setup',422);
   const execution=await SetupExecution.findOne({organizationId:org(req),batchId:batch._id,setupStepId:d.setupStepId});if(!execution)bad('Setup does not belong to this batch',422);
   const doc=await transaction(async session=>{
    const changed=await SetupExecution.updateOne({_id:execution._id,organizationId:org(req),processedQuantity:{$lte:execution.receivedQuantity-d.quantity}},{$inc:{processedQuantity:d.quantity}},{session});
    if(changed.modifiedCount!==1)bad('Production exceeds received setup input or setup changed concurrently',409);
-   const [record]=await ProductionRecord.create([{...d,organizationId:org(req)}],{session});return record;
+   const [record]=await ProductionRecord.create([recData],{session});return record;
   });
   const last=await SetupExecution.findOne({organizationId:org(req),batchId:batch._id}).sort({sequence:-1});
   if(String(last.setupStepId)===String(d.setupStepId)){
    const sums=await ProductionRecord.aggregate([{$match:{organizationId:batch.organizationId,batchId:batch._id,setupStepId:last.setupStepId}},{$group:{_id:null,ok:{$sum:'$okQuantity'},reject:{$sum:'$rejectedQuantity'},rework:{$sum:'$reworkQuantity'}}}]);
    const t=sums[0]||{ok:0,reject:0,rework:0};const recoveries=await SetupRework.aggregate([{$match:{organizationId:batch.organizationId,batchId:batch._id,setupStepId:last.setupStepId}},{$group:{_id:null,ok:{$sum:'$recoveredOk'},reject:{$sum:'$rejected'}}}]);const rw=recoveries[0]||{ok:0,reject:0};t.ok+=rw.ok;t.reject+=rw.reject;t.rework-=rw.ok+rw.reject;await ProductionBatch.updateOne({_id:batch._id,organizationId:org(req)},{$set:{actualQuantityProduced:t.ok+t.reject+t.rework,rejectedQuantity:t.reject,reworkQuantity:t.rework,status:'running'}});
   }
-  await audit(req,'create','ProductionRecord',doc);return res.status(201).json(doc);
+  const syncRes=await syncAttendanceFromProduction({organizationId:org(req),operatorId:operator._id,recordDate,inTime:normIn,outTime:normOut,shift:d.shift,actorId:req.user.id,source:'production_record'}).catch(()=>null);
+  if(syncRes){await ProductionRecord.updateOne({_id:doc._id},{$set:{attendanceSynced:true,employeeId:syncRes.employee._id,overtimeHours:syncRes.overtimeHours}});doc.attendanceSynced=true;doc.employeeId=syncRes.employee._id;}
+  await audit(req,'create','ProductionRecord',doc);return res.status(201).json({...doc.toObject(),attendanceSynced:Boolean(syncRes)});
  }
- const doc=await ProductionRecord.create({...d,organizationId:org(req)});
+ const doc=await ProductionRecord.create(recData);
  // Legacy batches: production records now drive the summary instead of requiring manual Update Output.
  const sums=await ProductionRecord.aggregate([{$match:{organizationId:batch.organizationId,batchId:batch._id}},{$group:{_id:null,ok:{$sum:'$okQuantity'},reject:{$sum:'$rejectedQuantity'},rework:{$sum:'$reworkQuantity'}}}]);const t=sums[0];
  await ProductionBatch.updateOne({_id:batch._id,organizationId:org(req)},{$set:{actualQuantityProduced:t.ok+t.reject+t.rework,rejectedQuantity:t.reject,reworkQuantity:t.rework}});
- await audit(req,'create','ProductionRecord',doc);res.status(201).json(doc)
+ const syncRes=await syncAttendanceFromProduction({organizationId:org(req),operatorId:operator._id,recordDate,inTime:normIn,outTime:normOut,shift:d.shift,actorId:req.user.id,source:'production_record'}).catch(()=>null);
+ if(syncRes){await ProductionRecord.updateOne({_id:doc._id},{$set:{attendanceSynced:true,employeeId:syncRes.employee._id,overtimeHours:syncRes.overtimeHours}});doc.attendanceSynced=true;doc.employeeId=syncRes.employee._id;}
+ await audit(req,'create','ProductionRecord',doc);res.status(201).json({...doc.toObject(),attendanceSynced:Boolean(syncRes)})
 }));
 router.post('/inspections',permit('owner','admin','quality_manager','qc_inspector'),asyncRoute(async(req,res)=>{
  const measurement=z.object({parameterName:text,lowerTolerance:z.number(),upperTolerance:z.number(),actualValue:z.number()});

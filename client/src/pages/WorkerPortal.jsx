@@ -139,7 +139,7 @@ export default function WorkerPortal({ request, user, company = null }) {
               title={`My Attendance & Overtime Log — ${emp?.name || user?.name || ''}`}
               subtitle={`Period: ${String(month).padStart(2, '0')}/${year}`}
               sheetName="Attendance"
-              headers={['Date', 'Shift', 'Status', 'Check In', 'Check Out', 'O.T. Hours']}
+              headers={['Date', 'Shift', 'Status', 'In Time', 'Out Time', 'O.T. Hours', 'Source']}
               rows={(att.records || []).map((r) => [
                 r.date,
                 r.shiftId?.name || 'Default',
@@ -147,24 +147,27 @@ export default function WorkerPortal({ request, user, company = null }) {
                 r.checkIn || '',
                 r.checkOut || '',
                 r.overtimeHours || 0,
+                r.source === 'production_record' ? 'Auto: Production' : r.source === 'fast_shopfloor' ? 'Auto: Shopfloor' : 'Manual HR',
               ])}
             />
           </div>
           <div className="tablewrap">
             <table>
-              <thead><tr><th>Date</th><th>Shift</th><th>Status</th><th>In / Out</th><th>O.T. Hours</th></tr></thead>
+              <thead><tr><th>Date</th><th>Shift</th><th>Status</th><th>In Time</th><th>Out Time</th><th>O.T. Hours</th><th>Source</th></tr></thead>
               <tbody>
                 {(att.records || []).map((r) => (
                   <tr key={r._id}>
-                    <td>{r.date}</td>
+                    <td><strong>{r.date}</strong></td>
                     <td>{r.shiftId?.name || 'Default'}</td>
                     <td><span className="pill">{r.status.replace('_', ' ')}</span></td>
-                    <td>{r.checkIn || '—'} / {r.checkOut || '—'}</td>
+                    <td>{r.checkIn || '—'}</td>
+                    <td>{r.checkOut || '—'}</td>
                     <td className="num"><strong>{r.overtimeHours || 0}</strong></td>
+                    <td><small className="muted">{r.source === 'production_record' ? 'Auto: Production' : r.source === 'fast_shopfloor' ? 'Auto: Shopfloor' : 'HR'}</small></td>
                   </tr>
                 ))}
                 {!(att.records || []).length && (
-                  <tr><td colSpan="5" className="muted">No attendance entries recorded for {month}/{year}.</td></tr>
+                  <tr><td colSpan="7" className="muted">No attendance entries recorded for {month}/{year}.</td></tr>
                 )}
               </tbody>
             </table>

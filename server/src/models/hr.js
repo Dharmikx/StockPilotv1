@@ -127,6 +127,7 @@ export const Attendance = model(
       checkOut: { type: String, default: '' },
       lateMinutes: { type: Number, default: 0, min: 0 },
       overtimeHours: { type: Number, default: 0, min: 0 },
+      source: { type: String, enum: ['manual', 'production_record', 'fast_shopfloor'], default: 'manual' },
       notes: { type: String, default: '' },
       markedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     },

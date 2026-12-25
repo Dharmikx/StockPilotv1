@@ -1,12 +1,12 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting } from '../../models/index.js';
+import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting, ProductionBatch, ProductionRecord, SetupExecution, SetupRework } from '../../models/index.js';
 import { permit } from '../../middleware/auth.js';
 import { asyncRoute, bad } from '../../lib/errors.js';
 import { owned, validId } from '../../lib/operations.js';
 import { ProductionAIDraft, REJECTION_REASONS, WorkOrderProgress } from './models.js';
-import { createBulkEntries, createEntry, listEntries, softDeleteEntry, updateEntry } from './services/entry.service.js';
+import { createBulkEntries, createEntry, listEntries, softDeleteEntry, transferBetweenSetups, updateEntry } from './services/entry.service.js';
 import { recalculateWorkOrderProgress } from './services/delay.service.js';
 import { getOrgRejectionBaselineAndSpikes, getWorkOrderMaterialAndFlags } from './services/material.service.js';
 import { askProductionQuery, extractProductionDraft } from './services/ai.service.js';
@@ -58,7 +58,7 @@ router.get(
   canRead,
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
-    const [workOrders, machines, operators, routings, boms, company] = await Promise.all([
+    const [workOrders, machines, operators, routings, boms, batches, setups, prodRecAgg, reworkAgg, company] = await Promise.all([
       ManufacturingWorkOrder.find({ organizationId, status: { $nin: ['completed', 'cancelled'] } })
         .populate('productId', 'name sku unit')
         .sort({ createdAt: -1 })
@@ -68,16 +68,67 @@ router.get(
       Operator.find({ organizationId, active: true }).sort({ name: 1 }).lean(),
       ProcessRouting.find({ organizationId, active: true }).lean(),
       ManufacturingBOM.find({ organizationId, active: true }).lean(),
+      ProductionBatch.find({ organizationId }).sort({ createdAt: -1 }).lean(),
+      SetupExecution.find({ organizationId }).sort({ sequence: 1 }).lean(),
+      ProductionRecord.aggregate([
+        { $match: { organizationId, setupStepId: { $ne: null } } },
+        { $group: { _id: { batchId: '$batchId', setupStepId: '$setupStepId' }, ok: { $sum: '$okQuantity' }, rejected: { $sum: '$rejectedQuantity' }, rework: { $sum: '$reworkQuantity' }, processed: { $sum: '$quantity' } } },
+      ]),
+      SetupRework.aggregate([
+        { $match: { organizationId } },
+        { $group: { _id: { batchId: '$batchId', setupStepId: '$setupStepId' }, ok: { $sum: '$recoveredOk' }, rejected: { $sum: '$rejected' } } },
+      ]),
       Organization.findById(organizationId).select('featureFlags').lean(),
     ]);
+
+    const recMap = new Map(prodRecAgg.map((r) => [`${r._id.batchId}:${r._id.setupStepId}`, r]));
+    const rwMap = new Map(reworkAgg.map((r) => [`${r._id.batchId}:${r._id.setupStepId}`, r]));
 
     const woWithOps = workOrders.map((w) => {
       const routing = routings.find((r) => String(r._id) === String(w.routingId));
       const bom = boms.find((b) => String(b._id) === String(w.bomId));
-      const operations = routing?.steps?.length
-        ? routing.steps.map((s, idx) => ({ operationId: s._id, operationName: s.name, sequence: idx, machineId: s.machineId || null }))
-        : (bom?.operations || []).map((op, idx) => ({ operationId: op.setupStepId || op._id, operationName: op.name, sequence: idx, machineId: op.machineId || null }));
-      return { ...w, operations };
+      const linkedBatch =
+        (w.batchId && batches.find((b) => String(b._id) === String(w.batchId))) ||
+        batches.find((b) => String(b.orderId) === String(w.orderId) && String(b.productId) === String(w.productId?._id || w.productId)) ||
+        null;
+      const batchRouting = linkedBatch?.routingId ? routings.find((r) => String(r._id) === String(linkedBatch.routingId)) : routing;
+      const operations = batchRouting?.steps?.length
+        ? batchRouting.steps.map((s, idx) => ({ operationId: s._id, operationName: s.name, sequence: idx, machineId: s.machineId || null }))
+        : routing?.steps?.length
+          ? routing.steps.map((s, idx) => ({ operationId: s._id, operationName: s.name, sequence: idx, machineId: s.machineId || null }))
+          : (bom?.operations || []).map((op, idx) => ({ operationId: op.setupStepId || op._id, operationName: op.name, sequence: idx, machineId: op.machineId || null }));
+
+      const batchSetups = linkedBatch ? setups.filter((s) => String(s.batchId) === String(linkedBatch._id)) : [];
+      const setupProgress = batchSetups.map((s, idx) => {
+        const rec = recMap.get(`${linkedBatch._id}:${s.setupStepId}`) || { ok: 0, rejected: 0, rework: 0, processed: 0 };
+        const rw = rwMap.get(`${linkedBatch._id}:${s.setupStepId}`) || { ok: 0, rejected: 0 };
+        const stepDef = batchRouting?.steps?.find((st) => String(st._id) === String(s.setupStepId));
+        const ok = Number(rec.ok || 0) + Number(rw.ok || 0);
+        const processed = Number(s.processedQuantity || rec.processed || 0);
+        const waiting = Math.max(0, Number(s.receivedQuantity || 0) - processed);
+        const transferable = Math.max(0, ok - Number(s.transferredQuantity || 0));
+        return {
+          setupStepId: s.setupStepId,
+          sequence: s.sequence,
+          name: stepDef?.name || `Setup ${idx + 1}`,
+          receivedQuantity: s.receivedQuantity || 0,
+          processed,
+          waiting,
+          ok,
+          rejected: Number(rec.rejected || 0) + Number(rw.rejected || 0),
+          transferredQuantity: s.transferredQuantity || 0,
+          transferable,
+          hasNext: idx < batchSetups.length - 1,
+        };
+      });
+
+      return {
+        ...w,
+        linkedBatchId: linkedBatch?._id || null,
+        linkedBatchNumber: linkedBatch?.batchNumber || null,
+        operations,
+        setupProgress,
+      };
     });
 
     return envelope(res, {
@@ -115,6 +166,8 @@ const entryCreateSchema = z.object({
   operatorId: idSchema.optional().nullable(),
   date: dateSchema.default(() => new Date().toISOString().slice(0, 10)),
   shift: z.string().trim().min(1).max(30).default('Day'),
+  inTime: z.string().trim().max(12).optional().default(''),
+  outTime: z.string().trim().max(12).optional().default(''),
   hoursWorked: z.number().min(0).max(24).optional().default(0),
   goodQty: z.number().int().min(0),
   rejectQty: z.number().int().min(0).default(0),
@@ -124,7 +177,26 @@ const entryCreateSchema = z.object({
   source: z.enum(['manual', 'photo_ai', 'voice_ai']).default('manual'),
   requestId: z.string().trim().min(6).max(120),
   supervisorOverride: z.boolean().default(false),
+  autoTransferToNextSetup: z.boolean().default(false),
 });
+
+// 1-click partial transfer from Setup N -> Setup N+1 directly inside Fast Shopfloor
+router.post(
+  '/setup-transfer',
+  canWrite,
+  asyncRoute(async (req, res) => {
+    const d = parse(
+      z.object({
+        workOrderId: idSchema,
+        fromSetupStepId: idSchema,
+        quantity: z.number().int().positive(),
+      }),
+      req.body,
+    );
+    const result = await transferBetweenSetups({ organizationId: org(req), user: req.user, ...d });
+    return envelope(res, result, null, 201);
+  }),
+);
 
 // F1: Create single fast entry (idempotent via requestId)
 router.post(

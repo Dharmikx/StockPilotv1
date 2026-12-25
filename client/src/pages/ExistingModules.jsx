@@ -38,7 +38,7 @@ const manufacturingConfig = {
   Drawings: { endpoint: 'drawings', roles: ['owner', 'admin', 'quality_manager'], fields: [['productId', 'Product', 'product'], ['drawingNumber', 'Drawing number'], ['revision', 'First revision']] },
   'Sales Orders': { endpoint: 'salesorders', roles: ['owner', 'admin'], fields: [['orderNumber', 'Order number'], ['customerId', 'Customer', 'customer'], ['productId', 'Product', 'product'], ['quantity', 'Order quantity', 'number'], ['unitPrice', 'Rate per unit (₹)', 'decimal', false], ['orderType', 'Order type', 'salesType']] },
   'Production Batches': { endpoint: 'productionbatches', roles: PROD_ROLES, fields: [['batchNumber', 'Batch number'], ['orderType', 'Order type', 'batchOrderType'], ['orderId', 'Sales / jobwork order', 'allorders'], ['productId', 'Product', 'product'], ['plannedQuantity', 'Planned quantity', 'number'], ['drawingId', 'Drawing (optional)', 'drawing', false], ['drawingRevision', 'Drawing revision (optional)', 'text', false], ['materialLotIds', 'Approved material lots (optional)', 'lots', false], ['routingId', 'Routing (optional)', 'routing', false]] },
-  'Production Records': { endpoint: 'productionrecords', roles: PROD_ROLES, fields: [['batchId', 'Production batch', 'batch'], ['setupStepId', 'Routing setup', 'setupstep', false], ['machineId', 'Machine (optional for manual setup)', 'machine', false], ['quantity', 'Total produced', 'number'], ['okQuantity', 'OK quantity', 'number'], ['rejectedQuantity', 'Rejected quantity', 'number'], ['reworkQuantity', 'Rework quantity', 'number'], ['operatorId', 'Operator', 'operator'], ['shift', 'Shift', 'shift'], ['notes', 'Notes', 'text', false]] },
+  'Production Records': { endpoint: 'productionrecords', roles: PROD_ROLES, fields: [['batchId', 'Production batch', 'batch'], ['setupStepId', 'Routing setup', 'setupstep', false], ['machineId', 'Machine (optional for manual setup)', 'machine', false], ['recordDate', 'Date *', 'date'], ['inTime', 'In Time (auto-marks attendance) *', 'time'], ['outTime', 'Out Time (auto-marks attendance) *', 'time'], ['quantity', 'Total produced', 'number'], ['okQuantity', 'OK quantity', 'number'], ['rejectedQuantity', 'Rejected quantity', 'number'], ['reworkQuantity', 'Rework quantity', 'number'], ['operatorId', 'Operator', 'operator'], ['shift', 'Shift', 'shift'], ['notes', 'Notes', 'text', false]] },
   Inspections: { endpoint: 'inspections', roles: ['owner', 'admin', 'quality_manager', 'qc_inspector'], fields: [['batchId', 'Production batch', 'batch'], ['inspectionType', 'Inspection type', 'inspectionType'], ['populationQuantity', 'Population quantity', 'number'], ['inspectedQuantity', 'Sample quantity', 'number'], ['okQuantity', 'OK quantity', 'number'], ['rejectedQuantity', 'Rejected quantity', 'number'], ['reworkQuantity', 'Rework quantity', 'number'], ['samplingMethod', 'Sampling method', 'text', false], ['parameterName', 'Parameter name'], ['lowerTolerance', 'Lower tolerance', 'decimal'], ['upperTolerance', 'Upper tolerance', 'decimal'], ['actualValue', 'Actual value', 'decimal']] },
   Dispatches: { endpoint: 'dispatches', roles: STORE_ROLES, fields: [['batchId', 'Production batch', 'batch'], ['dispatchNumber', 'Dispatch number'], ['quantity', 'Dispatch quantity', 'number']] },
 };
@@ -185,6 +185,9 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
       { name: 'qcNotes', label: 'QC notes', type: 'textarea', full: true },
     ];
     if (page === 'Production Records') return [
+      { name: 'recordDate', label: 'Date', type: 'date', required: true },
+      { name: 'inTime', label: 'In Time', type: 'time', required: true },
+      { name: 'outTime', label: 'Out Time', type: 'time', required: true },
       { name: 'quantity', label: 'Total produced', type: 'number', min: 0, required: true },
       { name: 'okQuantity', label: 'OK quantity', type: 'number', min: 0, required: true },
       { name: 'rejectedQuantity', label: 'Rejected quantity', type: 'number', min: 0, required: true },
@@ -396,6 +399,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                       type={kind === 'decimal' || kind === 'number' ? 'number' : kind}
                       step={kind === 'decimal' ? 'any' : kind === 'number' ? '1' : undefined}
                       min={kind === 'number' || kind === 'decimal' ? 0 : undefined}
+                      defaultValue={page === 'Production Records' && key === 'recordDate' ? new Date().toISOString().slice(0, 10) : undefined}
                       onChange={
                         page === 'Sales Orders' && key === 'quantity'
                           ? (e) => setOrderQty(e.target.value)
@@ -507,7 +511,10 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                       <small style={{ display: 'block' }}>
                         OK: {x.okQuantity ?? (x.actualQuantityProduced ?? 0) - (x.rejectedQuantity || 0) - (x.reworkQuantity || 0)} · Rejected: {x.rejectedQuantity || 0} · Rework: {x.reworkQuantity || 0}
                         {x.shift ? ` · Shift: ${x.shift}` : ''}
-                        {x.operatorId ? ` · Operator: ${lists.operator.find((o) => o._id === x.operatorId)?.name || 'Assigned'}` : ''}
+                        {x.operatorName || x.operatorId ? ` · Operator: ${x.operatorName || lists.operator.find((o) => o._id === x.operatorId)?.name || 'Assigned'}` : ''}
+                        {page === 'Production Records' && x.inTime && x.outTime ? ` · In ${x.inTime} / Out ${x.outTime} (${x.hoursWorked || 0}h${x.overtimeHours ? `, OT ${x.overtimeHours}h` : ''})` : ''}
+                        {page === 'Production Records' && x.recordDate ? ` · ${x.recordDate}` : ''}
+                        {page === 'Production Records' && x.attendanceSynced ? ' · ✓ Attendance Marked' : ''}
                       </small>
                     )}
                   </td>

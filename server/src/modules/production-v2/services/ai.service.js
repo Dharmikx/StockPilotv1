@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, ProcessRouting } from '../../../models/index.js';
+import { normalizeTimeHHMM } from '../../../lib/peopleSync.js';
 import { ProductionAIDraft, ProductionEntryV2, REJECTION_REASONS, WorkOrderProgress } from '../models.js';
 import { getWorkOrderMaterialAndFlags, getOrgRejectionBaselineAndSpikes } from './material.service.js';
 import { recalculateWorkOrderProgress } from './delay.service.js';
@@ -21,9 +22,12 @@ const DRAFT_SCHEMA = {
         type: 'object',
         properties: {
           rawWorkOrder: { type: 'string', description: 'Work order or batch reference read from log, or empty' },
-          rawOperation: { type: 'string', description: 'Operation or setup step read (e.g. Turning, VMC, Grinding)' },
+          rawProduct: { type: 'string', description: 'Product name mentioned e.g. Screw Jack' },
+          rawOperation: { type: 'string', description: 'Operation or setup step read (e.g. Setup 1, Turning, VMC)' },
           rawMachine: { type: 'string', description: 'Machine name or number (e.g. CNC-01, Machine 3)' },
           rawOperator: { type: 'string', description: 'Operator name if legible' },
+          inTime: { type: 'string', description: 'Shift start time HH:MM 24h e.g. 09:00' },
+          outTime: { type: 'string', description: 'Shift end time HH:MM 24h e.g. 21:00' },
           shift: { type: 'string', description: 'Day, Night, A, B, or C' },
           date: { type: 'string', description: 'YYYY-MM-DD if written/spoken, else empty' },
           goodQty: { type: 'number', description: 'Good / OK count, or -1 if illegible/unclear' },
@@ -88,6 +92,41 @@ function mapReasonCode(reasonText = '') {
   return exact ? exact.code : 'other';
 }
 
+export function parseNaturalProductionNote(transcript = '', { workOrders = [], machines = [], operators = [] } = {}) {
+  const txt = String(transcript || '').trim();
+  const low = txt.toLowerCase();
+  const qtyMatch = txt.match(/(\d+)\s*(?:nos?|pcs?|pieces?|qty|units?|banay[ae]|ok|achha)?/i);
+  const setupMatch = txt.match(/(?:setup|step|op)[\s\-_]*(\d+)/i);
+  const timeMatch = txt.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))\s*(?:to|se|-|–)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+  const woHit = workOrders.find((w) => w.number && low.includes(String(w.number).toLowerCase())) ||
+    workOrders.find((w) => w.productId?.name && low.includes(String(w.productId.name).toLowerCase())) ||
+    null;
+  const machHit = machines.find((m) => (m.code && low.includes(String(m.code).toLowerCase())) || (m.name && low.includes(String(m.name).toLowerCase()))) || null;
+  const opHit = operators.find((o) => o.name && low.includes(String(o.name).toLowerCase().split(' ')[0])) || null;
+  return {
+    rows: [
+      {
+        rawWorkOrder: woHit?.number || '',
+        rawProduct: woHit?.productId?.name || '',
+        rawOperation: setupMatch ? `Setup ${setupMatch[1]}` : '',
+        rawMachine: machHit?.code || machHit?.name || '',
+        rawOperator: opHit?.name || '',
+        inTime: timeMatch ? normalizeTimeHHMM(timeMatch[1]) : '',
+        outTime: timeMatch ? normalizeTimeHHMM(timeMatch[2]) : '',
+        shift: low.includes('night') ? 'Night' : 'Day',
+        date: '',
+        goodQty: qtyMatch ? Number(qtyMatch[1]) : -1,
+        rejectQty: 0,
+        scrapQty: 0,
+        reasonText: '',
+        unclearFields: [],
+        confidence: woHit && qtyMatch ? 85 : 55,
+      },
+    ],
+    warnings: [],
+  };
+}
+
 export async function extractProductionDraft({ organizationId, userId, type, buffer, mimeType, transcript = '' }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey && !transcript) {
@@ -110,9 +149,11 @@ export async function extractProductionDraft({ organizationId, userId, type, buf
       'Extract factory shopfloor production log entries from the handwritten sheet photo, voice audio, or Hindi/regional transcript.',
       'Rules:',
       '1. NEVER invent or guess blurred/missing numbers. Put -1 for unclear quantities and include that field name in unclearFields.',
-      '2. Understand Hindi/Gujarati/Marathi terms cleanly (e.g. "ok/achha/banaya" -> goodQty, "reject/kharab/kat" -> rejectQty, "scrap/bhangar" -> scrapQty, "machine/M-3" -> rawMachine).',
-      '3. Available active work orders:', JSON.stringify(workOrders.map((w) => ({ number: w.number, part: w.productId?.name, sku: w.productId?.sku }))),
-      '4. Available machines:', JSON.stringify(machines.map((m) => ({ name: m.name, code: m.code }))),
+      '2. Understand Hindi/Gujarati/Marathi terms cleanly (e.g. "ok/achha/banaya" -> goodQty, "reject/kharab/kat" -> rejectQty, "scrap/bhangar" -> scrapQty, "machine/M-3" -> rawMachine, "setup 1" -> rawOperation).',
+      '3. Extract shift inTime/outTime as 24h HH:MM if spoken (e.g. "9am to 9pm" -> inTime="09:00", outTime="21:00").',
+      '4. Available active work orders:', JSON.stringify(workOrders.map((w) => ({ number: w.number, part: w.productId?.name, sku: w.productId?.sku }))),
+      '5. Available machines:', JSON.stringify(machines.map((m) => ({ name: m.name, code: m.code }))),
+      '6. Available operators:', JSON.stringify(operators.map((o) => ({ name: o.name, code: o.employeeCode }))),
     ].join('\n');
 
     const parts = [{ text: transcript ? `${prompt}\nTranscript:\n${transcript}` : prompt }];
@@ -121,7 +162,6 @@ export async function extractProductionDraft({ organizationId, userId, type, buf
     }
 
     let parsed = null;
-    let lastErr = null;
     for (const model of MODEL_CANDIDATES) {
       try {
         const resp = await ai.models.generateContent({
@@ -131,29 +171,35 @@ export async function extractProductionDraft({ organizationId, userId, type, buf
         });
         parsed = JSON.parse(resp.text || '{}');
         break;
-      } catch (e) {
-        lastErr = e;
+      } catch {
+        // try next model or deterministic fallback below
       }
     }
-    if (!parsed) {
-      throw Object.assign(new Error(`AI draft extraction failed: ${lastErr?.message || 'Service unavailable'}`), { status: 502 });
-    }
-    aiResult = parsed;
+    aiResult = parsed || (transcript ? parseNaturalProductionNote(transcript, { workOrders, machines, operators }) : { rows: [], warnings: ['AI service unavailable'] });
+  } else if (transcript) {
+    aiResult = parseNaturalProductionNote(transcript, { workOrders, machines, operators });
   }
 
   const today = new Date().toISOString().slice(0, 10);
   const extractedRows = (aiResult.rows || []).map((row) => {
-    const wo = matchEntity(row.rawWorkOrder, workOrders, ['number']);
+    let wo = matchEntity(row.rawWorkOrder, workOrders, ['number']);
+    if (!wo && row.rawProduct) {
+      wo = workOrders.find((w) => clean(w.productId?.name || '').includes(clean(row.rawProduct)) || clean(row.rawProduct).includes(clean(w.productId?.name || ''))) || null;
+    }
     const mach = matchEntity(row.rawMachine, machines, ['code', 'name']);
     const opUser = matchEntity(row.rawOperator, operators, ['name', 'employeeCode']);
 
-    // Match operation inside selected work order routing or BOM
+    // Match operation inside selected work order routing or BOM (including "Setup 1", "Setup-2")
     let opMatch = null;
     if (wo) {
       const rSteps = routings.find((r) => String(r._id) === String(wo.routingId))?.steps || [];
       const bOps = boms.find((b) => String(b._id) === String(wo.bomId))?.operations || [];
       const candidateOps = rSteps.length ? rSteps : bOps;
       opMatch = matchEntity(row.rawOperation, candidateOps, ['name']);
+      if (!opMatch && row.rawOperation) {
+        const sm = String(row.rawOperation).match(/(?:setup|step|op)[\s\-_]*(\d+)/i);
+        if (sm) opMatch = candidateOps[Number(sm[1]) - 1] || null;
+      }
     }
 
     const unclear = new Set(Array.isArray(row.unclearFields) ? row.unclearFields : []);
@@ -164,7 +210,7 @@ export async function extractProductionDraft({ organizationId, userId, type, buf
     if (Number(row.scrapQty) < 0) unclear.add('scrapQty');
 
     return {
-      rawWorkOrder: row.rawWorkOrder || '',
+      rawWorkOrder: row.rawWorkOrder || row.rawProduct || '',
       workOrderId: wo ? String(wo._id) : '',
       rawOperation: row.rawOperation || '',
       operationId: opMatch ? String(opMatch._id) : '',
@@ -172,6 +218,8 @@ export async function extractProductionDraft({ organizationId, userId, type, buf
       rawMachine: row.rawMachine || '',
       machineId: mach ? String(mach._id) : '',
       operatorId: opUser ? String(opUser._id) : '',
+      inTime: normalizeTimeHHMM(row.inTime) || '',
+      outTime: normalizeTimeHHMM(row.outTime) || '',
       shift: ['Day', 'Night', 'A', 'B', 'C'].includes(row.shift) ? row.shift : 'Day',
       date: /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') ? row.date : today,
       goodQty: Number(row.goodQty) >= 0 ? Math.round(Number(row.goodQty)) : '',

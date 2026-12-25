@@ -30,6 +30,7 @@ import { owned, validId } from '../lib/operations.js';
 import { roundMoney, validateDoubleEntry } from '../lib/accounting.js';
 import { calculateLeaveDays, calculatePayslip, ensureHRDefaults } from '../lib/payroll.js';
 import { cached } from '../lib/cache.js';
+import { ensureOperatorForEmployee, resyncAllPeople } from '../lib/peopleSync.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
@@ -49,11 +50,19 @@ async function resolveMyEmployee(req) {
   const organizationId = org(req);
   let emp = await Employee.findOne({ organizationId, userId: req.user.id }).lean();
   if (!emp) {
-    const user = await User.findOne({ _id: req.user.id, organizationId }).select('email').lean();
+    const user = await User.findOne({ _id: req.user.id, organizationId }).select('email name').lean();
     if (user?.email) {
       emp = await Employee.findOneAndUpdate(
         { organizationId, email: user.email, userId: null },
         { $set: { userId: req.user.id } },
+        { new: true },
+      ).lean();
+    }
+    if (!emp && user?.name) {
+      const esc = user.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      emp = await Employee.findOneAndUpdate(
+        { organizationId, name: new RegExp(`^${esc}$`, 'i'), userId: null },
+        { $set: { userId: req.user.id, ...(user.email ? { email: user.email } : {}) } },
         { new: true },
       ).lean();
     }
@@ -274,6 +283,7 @@ router.post('/employees', canHR, asyncRoute(async (req, res) => {
       { task: 'IT / ERP Login Provisioned', done: Boolean(d.userId) },
     ],
   });
+  await ensureOperatorForEmployee({ organizationId: org(req), employee: doc }).catch(() => {});
   res.status(201).json(doc);
 }));
 
@@ -302,6 +312,7 @@ router.patch('/employees/:id', canHR, asyncRoute(async (req, res) => {
   const emp = await owned(Employee, req.params.id, org(req));
   Object.assign(emp, d);
   await emp.save();
+  await ensureOperatorForEmployee({ organizationId: org(req), employee: emp }).catch(() => {});
   res.json(emp);
 }));
 
@@ -315,40 +326,9 @@ router.patch('/employees/:id/onboarding', canHR, asyncRoute(async (req, res) => 
 }));
 
 router.post('/employees/sync-operators', canHR, asyncRoute(async (req, res) => {
-  const organizationId = org(req);
-  const [operators, users, existing] = await Promise.all([
-    Operator.find({ organizationId }).lean(),
-    User.find({ organizationId, emailVerified: true }).lean(),
-    Employee.find({ organizationId }).select('employeeCode userId operatorId email').lean(),
-  ]);
-  const created = [];
-  for (const op of operators) {
-    if (existing.some((e) => String(e.operatorId) === String(op._id) || e.employeeCode === op.employeeCode.toUpperCase())) continue;
-    created.push(await Employee.create({
-      organizationId,
-      employeeCode: op.employeeCode.toUpperCase(),
-      name: op.name,
-      department: 'Production',
-      designation: 'Machine Operator',
-      operatorId: op._id,
-      status: op.active ? 'active' : 'exited',
-    }));
-  }
-  for (const u of users) {
-    if (existing.some((e) => String(e.userId) === String(u._id) || (e.email && e.email === u.email))) continue;
-    const code = 'USR-' + String(u._id).slice(-5).toUpperCase();
-    if (existing.some((e) => e.employeeCode === code) || created.some((e) => e.employeeCode === code)) continue;
-    created.push(await Employee.create({
-      organizationId,
-      employeeCode: code,
-      name: u.name,
-      email: u.email,
-      department: u.role.includes('quality') || u.role === 'qc_inspector' ? 'Quality Control' : u.role === 'store_user' ? 'Store & Logistics' : 'Administration',
-      designation: u.role.replaceAll('_', ' '),
-      userId: u._id,
-    }));
-  }
-  res.json({ synced: created.length, items: created });
+  const result = await resyncAllPeople(org(req));
+  const synced = result.linkedEmployees + result.linkedOperators + result.linkedUsers;
+  res.json({ synced, ...result });
 }));
 
 router.get('/attendance', asyncRoute(async (req, res) => {

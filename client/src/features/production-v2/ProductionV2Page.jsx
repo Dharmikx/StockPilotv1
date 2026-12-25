@@ -80,6 +80,9 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
   const [operatorId, setOperatorId] = useState('');
   const [shift, setShift] = useState(() => localStorage.getItem('sp_v2_last_shift') || 'Day');
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [inTime, setInTime] = useState('09:00');
+  const [outTime, setOutTime] = useState('18:00');
+  const [autoTransfer, setAutoTransfer] = useState(true);
   const [goodQty, setGoodQty] = useState('');
   const [rejectQty, setRejectQty] = useState('0');
   const [scrapQty, setScrapQty] = useState('0');
@@ -205,6 +208,8 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
         operatorId: operatorId || null,
         date: entryDate,
         shift,
+        inTime,
+        outTime,
         goodQty: g,
         rejectQty: r,
         scrapQty: s,
@@ -213,9 +218,12 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
         source: 'manual',
         requestId,
         supervisorOverride,
+        autoTransferToNextSetup: autoTransfer,
       });
 
       const saved = resp.data?.entry;
+      const xferQty = resp.data?.autoTransferredQty || 0;
+      const attSynced = resp.data?.attendanceSynced;
       setEntries((prev) => prev.map((x) => (x._id === optimisticRow._id ? saved : x)));
       setGoodQty('');
       setRejectQty('0');
@@ -223,9 +231,16 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
       setNotes('');
       setSupervisorOverride(false);
       setCanOverridePrompt(false);
-      setNotice('Saved entry & recalculated order risk.');
-      // Refresh dashboard silently
-      request('/v2/production/dashboard').then((d) => setDashboard(d.data || dashboard)).catch(() => {});
+      const extras = [
+        xferQty > 0 ? `${xferQty} OK moved to next setup` : '',
+        attSynced ? 'Attendance marked Present' : '',
+      ].filter(Boolean).join(' · ');
+      setNotice(`Saved entry & linked to Work Order / Batch${extras ? ` (${extras})` : ''}.`);
+      // Refresh dashboard + context (for live setup balances!) silently
+      Promise.all([
+        request('/v2/production/dashboard').then((d) => setDashboard(d.data || dashboard)),
+        request('/v2/production/context').then((c) => c.data && setCtx(c.data)),
+      ]).catch(() => {});
     } catch (e2) {
       setEntries((prev) => prev.filter((x) => x._id !== optimisticRow._id));
       setErr(e2.message);
@@ -237,15 +252,42 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
     }
   }
 
+  async function handleSetupTransfer(woId, fromSetupStepId, qty) {
+    if (!qty || qty <= 0) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await request('/v2/production/setup-transfer', 'POST', {
+        workOrderId: woId,
+        fromSetupStepId,
+        quantity: Number(qty),
+      });
+      setNotice(`Transferred ${qty} OK pcs to next setup.`);
+      const [cRes, dRes] = await Promise.all([
+        request('/v2/production/context'),
+        request('/v2/production/dashboard'),
+      ]);
+      if (cRes.data) setCtx(cRes.data);
+      if (dRes.data) setDashboard(dRes.data);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSoftDelete(entry) {
-    if (!window.confirm('Soft-delete this entry and reverse its quantities from progress?')) return;
+    if (!window.confirm('Soft-delete this entry and reverse its quantities from Work Order, Batch & Setup progress?')) return;
     setBusy(true);
     setErr('');
     try {
       await request(`/v2/production/entries/${entry._id}`, 'DELETE');
       setEntries((prev) => prev.filter((x) => x._id !== entry._id));
-      setNotice('Entry soft-deleted (totals reversed cleanly).');
-      request('/v2/production/dashboard').then((d) => setDashboard(d.data || dashboard)).catch(() => {});
+      setNotice('Entry deleted (Work Order, Batch & Setup totals reversed).');
+      Promise.all([
+        request('/v2/production/dashboard').then((d) => setDashboard(d.data || dashboard)),
+        request('/v2/production/context').then((c) => c.data && setCtx(c.data)),
+      ]).catch(() => {});
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -349,6 +391,8 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
         operatorId: row.operatorId || null,
         date: row.date || new Date().toISOString().slice(0, 10),
         shift: row.shift || 'Day',
+        inTime: row.inTime || '',
+        outTime: row.outTime || '',
         goodQty: Number(row.goodQty || 0),
         rejectQty: Number(row.rejectQty || 0),
         scrapQty: Number(row.scrapQty || 0),
@@ -356,6 +400,7 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
         source: activeDraft.type === 'voice' ? 'voice_ai' : 'photo_ai',
         requestId: newReqId(),
         supervisorOverride: false,
+        autoTransferToNextSetup: autoTransfer,
       }));
       await request(`/v2/production/ai/drafts/${activeDraft._id}/confirm`, 'POST', { entries: payloadEntries });
       setNotice(`Confirmed & posted ${payloadEntries.length} row(s) through Fast Entry API.`);
@@ -483,6 +528,26 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
                 </label>
 
                 <label>
+                  Operator (auto-marks Attendance)
+                  <select value={operatorId} onChange={(e) => setOperatorId(e.target.value)} style={{ minHeight: 46 }}>
+                    <option value="">Select operator / employee</option>
+                    {ctx.operators.map((o) => (
+                      <option key={o._id} value={o._id}>
+                        {o.name} ({o.employeeCode})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  In Time &amp; Out Time
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input type="time" value={inTime} onChange={(e) => setInTime(e.target.value)} style={{ minHeight: 46, flex: 1 }} title="Shift In Time" />
+                    <input type="time" value={outTime} onChange={(e) => setOutTime(e.target.value)} style={{ minHeight: 46, flex: 1 }} title="Shift Out Time" />
+                  </div>
+                </label>
+
+                <label>
                   Good / OK Qty *
                   <input
                     type="number"
@@ -530,6 +595,11 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
                 </label>
               </div>
 
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 12px', fontSize: 13 }}>
+                <input type="checkbox" style={{ width: 16, minHeight: 16 }} checked={autoTransfer} onChange={(e) => setAutoTransfer(e.target.checked)} />
+                Auto-minus from this setup &amp; transfer OK qty directly to the next setup (e.g. 20 OK Setup 1 → Ready in Setup 2)
+              </label>
+
               {canOverridePrompt && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 12px', color: '#b45309', fontWeight: 600 }}>
                   <input type="checkbox" checked={supervisorOverride} onChange={(e) => setSupervisorOverride(e.target.checked)} />
@@ -541,6 +611,47 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
                 <CheckCircle2 size={17} /> {busy ? 'Saving…' : 'Save Production Entry'}
               </button>
             </form>
+          )}
+
+          {selectedWO?.setupProgress?.length > 0 && (
+            <section className="panel">
+              <div className="section-heading">
+                <h3>Live Setup Balance — {selectedWO.number} ({selectedWO.linkedBatchNumber || 'Linked Batch'})</h3>
+                <span className="pill">Synced with Production Records &amp; Setup Operations</span>
+              </div>
+              <div className="tablewrap">
+                <table>
+                  <thead>
+                    <tr><th>Setup</th><th className="num">Received</th><th className="num">Processed (−)</th><th className="num">Waiting</th><th className="num">OK</th><th className="num">Transferred</th><th className="num">Ready → Next</th><th>Action</th></tr>
+                  </thead>
+                  <tbody>
+                    {selectedWO.setupProgress.map((sp) => (
+                      <tr key={String(sp.setupStepId)}>
+                        <td><strong>Setup {sp.sequence + 1} · {sp.name}</strong></td>
+                        <td className="num">{sp.receivedQuantity}</td>
+                        <td className="num">{sp.processed}</td>
+                        <td className="num"><strong>{sp.waiting}</strong></td>
+                        <td className="num positive"><strong>{sp.ok}</strong></td>
+                        <td className="num">{sp.transferredQuantity}</td>
+                        <td className="num"><strong>{sp.transferable}</strong></td>
+                        <td>
+                          {sp.hasNext && sp.transferable > 0 && isSupervisor ? (
+                            <button
+                              type="button"
+                              className="small primary"
+                              disabled={busy}
+                              onClick={() => handleSetupTransfer(selectedWO._id, sp.setupStepId, sp.transferable)}
+                            >
+                              Transfer {sp.transferable} OK → Setup {sp.sequence + 2}
+                            </button>
+                          ) : sp.hasNext ? '—' : <span className="pill">Final Setup</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
 
           <section className="panel">
@@ -570,6 +681,8 @@ export default function ProductionV2Page({ request, user, demoMode = false }) {
                       <td>
                         <span className="pill">{row._optimistic ? 'Saving…' : (row.reasonCode || 'none').replaceAll('_', ' ')}</span>
                         {row.source !== 'manual' && <small style={{ display: 'block' }}>{row.source}</small>}
+                        {row.inTime && row.outTime && <small style={{ display: 'block' }}>{row.inTime}–{row.outTime}{row.attendanceSynced ? ' · ✓ Att.' : ''}</small>}
+                        {row.autoTransferredQty > 0 && <small style={{ display: 'block', color: '#047857' }}>→ {row.autoTransferredQty} moved next setup</small>}
                       </td>
                       <td>
                         {!row._optimistic && isSupervisor && (

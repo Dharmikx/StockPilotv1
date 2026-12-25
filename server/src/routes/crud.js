@@ -38,6 +38,7 @@ import { roundMoney } from '../lib/accounting.js';
 import { cached } from '../lib/cache.js';
 import { nextSequence } from '../lib/sequence.js';
 import { enrichRecords } from '../lib/enrich.js';
+import { computeShiftHours, normalizeTimeHHMM, ensureEmployeeForOperator, syncAttendanceFromProduction } from '../lib/peopleSync.js';
 
 const router = Router();
 const org = (req) => req.user.organizationId;
@@ -426,6 +427,7 @@ router.patch('/operators/:id', permit(...prodRoles), asyncRoute(async (req, res)
   const d = parse(z.object({ name: text.optional(), employeeCode: text.optional(), hourlyRate: z.number().min(0).optional(), active: z.boolean().optional() }), req.body);
   const before = await owned(Operator, req.params.id, org(req));
   const doc = await Operator.findOneAndUpdate({ _id: before._id, organizationId: org(req) }, { $set: d }, { new: true, runValidators: true });
+  await ensureEmployeeForOperator({ organizationId: org(req), operator: doc }).catch(() => {});
   audit(req, 'update', 'Operator', doc._id, before.toObject(), doc.toObject());
   res.json(doc);
 }));
@@ -607,6 +609,9 @@ router.patch('/productionrecords/:id', permit(...prodRoles), asyncRoute(async (r
     okQuantity: z.number().int().min(0).optional(),
     rejectedQuantity: z.number().int().min(0).optional(),
     reworkQuantity: z.number().int().min(0).optional(),
+    recordDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    inTime: z.string().trim().optional(),
+    outTime: z.string().trim().optional(),
     shift: text.optional(),
     notes: z.string().max(500).optional(),
   }), req.body);
@@ -634,6 +639,14 @@ router.patch('/productionrecords/:id', permit(...prodRoles), asyncRoute(async (r
     rec.okQuantity = nextOk;
     rec.rejectedQuantity = nextRej;
     rec.reworkQuantity = nextRew;
+    if (d.recordDate !== undefined) rec.recordDate = d.recordDate;
+    if (d.inTime !== undefined) rec.inTime = normalizeTimeHHMM(d.inTime) || rec.inTime;
+    if (d.outTime !== undefined) rec.outTime = normalizeTimeHHMM(d.outTime) || rec.outTime;
+    if (rec.inTime && rec.outTime) {
+      const hrs = computeShiftHours(rec.inTime, rec.outTime, 8);
+      rec.hoursWorked = hrs.totalHours;
+      rec.overtimeHours = hrs.overtimeHours;
+    }
     if (d.shift !== undefined) rec.shift = d.shift;
     if (d.notes !== undefined) rec.notes = d.notes;
     await rec.save({ session });
@@ -643,6 +656,21 @@ router.patch('/productionrecords/:id', permit(...prodRoles), asyncRoute(async (r
     audit(req, 'update', 'ProductionRecord', rec._id, before, rec.toObject());
     return rec;
   });
+  if (updated.inTime && updated.outTime && updated.recordDate) {
+    const syncRes = await syncAttendanceFromProduction({
+      organizationId: org(req),
+      operatorId: updated.operatorId,
+      recordDate: updated.recordDate,
+      inTime: updated.inTime,
+      outTime: updated.outTime,
+      shift: updated.shift,
+      actorId: req.user.id,
+      source: 'production_record',
+    }).catch(() => null);
+    if (syncRes) {
+      await ProductionRecord.updateOne({ _id: updated._id }, { $set: { attendanceSynced: true, employeeId: syncRes.employee._id } });
+    }
+  }
   res.json(updated);
 }));
 
