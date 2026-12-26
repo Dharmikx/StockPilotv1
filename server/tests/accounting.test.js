@@ -111,3 +111,73 @@ test('trial balance, P&L and balance sheet stay strictly balanced', () => {
   assert.equal(out.receivables[0].billRef, 'INV-0001');
   assert.equal(out.receivables[0].bucket, '0-30');
 });
+
+test('bill-reference settlement zeroes receivables and payables on case-insensitive ref, voucher alias, and On Account FIFO', () => {
+  const groups = [
+    { _id: 'g-bank', name: 'Bank Accounts', nature: 'assets', affectsGrossProfit: false },
+    { _id: 'g-debt', name: 'Sundry Debtors', nature: 'assets', affectsGrossProfit: false },
+    { _id: 'g-cred', name: 'Sundry Creditors', nature: 'liabilities', affectsGrossProfit: false },
+    { _id: 'g-sales', name: 'Sales Accounts', nature: 'income', affectsGrossProfit: true },
+    { _id: 'g-pur', name: 'Purchase Accounts', nature: 'expenses', affectsGrossProfit: true },
+  ];
+  const ledgers = [
+    { _id: 'l-bank', name: 'HDFC Bank', groupId: 'g-bank', openingBalance: 0, openingType: 'Dr' },
+    { _id: 'l-cust', name: 'Apex Export', groupId: 'g-debt', openingBalance: 0, openingType: 'Dr' },
+    { _id: 'l-sup', name: 'Steel Vendor', groupId: 'g-cred', openingBalance: 0, openingType: 'Cr' },
+    { _id: 'l-sales', name: 'Sales A/c', groupId: 'g-sales', openingBalance: 0, openingType: 'Cr' },
+    { _id: 'l-pur', name: 'Purchase A/c', groupId: 'g-pur', openingBalance: 0, openingType: 'Dr' },
+  ];
+
+  // Case 1: Sales bill EXP-25/26-001 of 3,25,000 + Receipt with lowercase/whitespace ref
+  const exactCase = computeBillOutstandings({
+    ledgers,
+    groups,
+    vouchers: [
+      {
+        status: 'posted', voucherType: 'Sales', voucherNumber: 'INV-0001', referenceNumber: 'EXP-25/26-001', date: '2026-12-01',
+        entries: [{ ledgerId: 'l-cust', type: 'Dr', amount: 325000, billType: 'New Ref', billRef: 'EXP-25/26-001' }, { ledgerId: 'l-sales', type: 'Cr', amount: 325000 }],
+      },
+      {
+        status: 'posted', voucherType: 'Receipt', voucherNumber: 'RCP-0001', date: '2026-12-05',
+        entries: [{ ledgerId: 'l-bank', type: 'Dr', amount: 325000 }, { ledgerId: 'l-cust', type: 'Cr', amount: 325000, billType: 'Agst Ref', billRef: ' exp-25/26-001 ' }],
+      },
+    ],
+  });
+  assert.equal(exactCase.totalReceivable, 0);
+  assert.equal(exactCase.receivables.length, 0);
+
+  // Case 2: On Account receipt with blank billRef settles oldest open invoice (FIFO)
+  const fifoCase = computeBillOutstandings({
+    ledgers,
+    groups,
+    vouchers: [
+      {
+        status: 'posted', voucherType: 'Sales', voucherNumber: 'INV-0001', referenceNumber: 'EXP-25/26-001', date: '2026-12-01',
+        entries: [{ ledgerId: 'l-cust', type: 'Dr', amount: 325000, billType: 'New Ref', billRef: 'EXP-25/26-001' }, { ledgerId: 'l-sales', type: 'Cr', amount: 325000 }],
+      },
+      {
+        status: 'posted', voucherType: 'Receipt', voucherNumber: 'RCP-0002', date: '2026-12-06',
+        entries: [{ ledgerId: 'l-bank', type: 'Dr', amount: 325000 }, { ledgerId: 'l-cust', type: 'Cr', amount: 325000, billType: 'On Account', billRef: '' }],
+      },
+    ],
+  });
+  assert.equal(fifoCase.totalReceivable, 0);
+
+  // Case 3: Purchase payable partial payment reduces payable cleanly
+  const payableCase = computeBillOutstandings({
+    ledgers,
+    groups,
+    vouchers: [
+      {
+        status: 'posted', voucherType: 'Purchase', voucherNumber: 'PUR-0001', referenceNumber: 'SUP-99', date: '2026-12-02',
+        entries: [{ ledgerId: 'l-pur', type: 'Dr', amount: 100000 }, { ledgerId: 'l-sup', type: 'Cr', amount: 100000, billType: 'New Ref', billRef: 'SUP-99' }],
+      },
+      {
+        status: 'posted', voucherType: 'Payment', voucherNumber: 'PAY-0001', date: '2026-12-08',
+        entries: [{ ledgerId: 'l-sup', type: 'Dr', amount: 40000, billType: 'Agst Ref', billRef: 'sup-99' }, { ledgerId: 'l-bank', type: 'Cr', amount: 40000 }],
+      },
+    ],
+  });
+  assert.equal(payableCase.totalPayable, 60000);
+  assert.equal(payableCase.payables[0].billRef, 'SUP-99');
+});

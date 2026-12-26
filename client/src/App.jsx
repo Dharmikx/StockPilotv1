@@ -14,6 +14,7 @@ import {
   X,
   Pencil,
   Trash2,
+  Snowflake,
 } from 'lucide-react';
 import StockPilotMark from './components/intro/StockPilotMark.tsx';
 import './style.css';
@@ -24,6 +25,7 @@ import SearchSelect from './components/SearchSelect.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import ExportBar from './components/ExportBar.jsx';
 import EditRecordModal from './components/EditRecordModal.jsx';
+import AmbientSnow from './components/AmbientSnow.jsx';
 import {
   ReceivingForm,
   ManufacturingPage,
@@ -147,6 +149,14 @@ export default function App() {
   const [prodUnit, setProdUnit] = useState('pcs');
   const [basicEdit, setBasicEdit] = useState(null);
   const [poEdit, setPoEdit] = useState(null);
+  const [snowOn, setSnowOn] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sp_ambient_snow');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
 
   const activeRequest = isDemo && demoReq ? demoReq : request;
 
@@ -795,6 +805,22 @@ export default function App() {
             <button
               type="button"
               className="iconbtn"
+              title={snowOn ? 'Hide ambient snow (move cursor over snow to wipe)' : 'Show ambient snow side-activity'}
+              aria-label="Toggle ambient snow"
+              onClick={() => {
+                setSnowOn((v) => {
+                  const next = !v;
+                  try { localStorage.setItem('sp_ambient_snow', next ? '1' : '0'); } catch {}
+                  return next;
+                });
+              }}
+              style={snowOn ? { color: '#2563eb' } : undefined}
+            >
+              <Snowflake size={17} />
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
               title="Notifications"
               onClick={async () => {
                 const n = await activeRequest('/notifications').catch(() => ({ items: inbox }));
@@ -1369,6 +1395,7 @@ export default function App() {
       </main>
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} modules={visibleModules} onSelect={openModule} />
+      <AmbientSnow active={snowOn} busy={busy} />
     </div>
   );
 }

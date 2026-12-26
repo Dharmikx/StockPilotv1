@@ -537,14 +537,63 @@ export default function FinanceSuite({ activeTab = 'gateway', onTabChange, reque
                           ))}
                         </select>
                       </td>
-                      <td style={{ minWidth: 155 }}>
-                        <input
-                          value={row.billRef}
-                          placeholder="INV-01"
-                          onChange={(e) =>
-                            setVEntries((arr) => arr.map((x, idx) => (idx === i ? { ...x, billRef: e.target.value } : x)))
-                          }
-                        />
+                      <td style={{ minWidth: 200 }}>
+                        {(() => {
+                          const openBills = row.ledgerId
+                            ? [
+                                ...(outstandings?.receivables || []),
+                                ...(outstandings?.payables || []),
+                              ].filter((b) => String(b.ledgerId) === String(row.ledgerId))
+                            : [];
+                          return (
+                            <div style={{ display: 'grid', gap: 4 }}>
+                              {openBills.length > 0 && (
+                                <select
+                                  aria-label="Select pending bill reference"
+                                  value={openBills.some((b) => b.billRef === row.billRef) ? row.billRef : ''}
+                                  onChange={(e) => {
+                                    const refVal = e.target.value;
+                                    const picked = openBills.find((b) => b.billRef === refVal);
+                                    if (!picked) return;
+                                    if (!vRef) setVRef(picked.billRef);
+                                    setVEntries((arr) =>
+                                      arr.map((x, idx) => {
+                                        if (idx === i) {
+                                          return {
+                                            ...x,
+                                            billType: 'Agst Ref',
+                                            billRef: picked.billRef,
+                                            amount: String(picked.pendingAmount),
+                                          };
+                                        }
+                                        // Mirror amount to the opposite empty Dr/Cr row automatically (Tally-style)
+                                        if (arr.length === 2 && x.type !== row.type && !x.amount) {
+                                          return { ...x, amount: String(picked.pendingAmount) };
+                                        }
+                                        return x;
+                                      }),
+                                    );
+                                  }}
+                                  style={{ fontSize: 12, padding: '4px 6px', borderColor: '#3b82f6' }}
+                                >
+                                  <option value="">Pick pending bill ({openBills.length})…</option>
+                                  {openBills.map((b) => (
+                                    <option key={b.billRef} value={b.billRef}>
+                                      {b.billRef} · {money(b.pendingAmount)}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <input
+                                value={row.billRef}
+                                placeholder="EXP-25/26-001"
+                                onChange={(e) =>
+                                  setVEntries((arr) => arr.map((x, idx) => (idx === i ? { ...x, billRef: e.target.value } : x)))
+                                }
+                              />
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td style={{ minWidth: 165 }}>
                         <select

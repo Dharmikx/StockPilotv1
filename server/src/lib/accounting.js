@@ -304,58 +304,132 @@ export function computeLedgerBalances({ groups, ledgers, vouchers, fromDate = nu
   };
 }
 
+function normBillRef(ref) {
+  return String(ref || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+}
+
 export function computeBillOutstandings({ ledgers, groups, vouchers, asOfDate = new Date() }) {
   const groupById = new Map(groups.map((g) => [String(g._id), g]));
   const ledgerById = new Map(ledgers.map((l) => [String(l._id), l]));
-  const bills = new Map();
   const refTime = new Date(asOfDate).getTime();
 
-  for (const v of vouchers) {
-    if (v.status === 'cancelled' || v.isOptional || v.voucherType === 'Memo') continue;
+  // Chronological order ensures FIFO settlement behaves predictably
+  const activeVouchers = (vouchers || [])
+    .filter((v) => v.status !== 'cancelled' && !v.isOptional && v.voucherType !== 'Memo')
+    .sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
+
+  // Per-party bill buckets + alias lookup (supports matching billRef, referenceNumber, or voucherNumber)
+  const billsByParty = new Map(); // ledgerId -> Map(normRef -> bill)
+  const aliasByParty = new Map(); // ledgerId -> Map(normVoucherNo -> primaryNormRef)
+  const settlements = [];
+
+  for (const v of activeVouchers) {
     for (const e of v.entries || []) {
       const ledger = ledgerById.get(String(e.ledgerId));
       if (!ledger) continue;
       const grp = groupById.get(String(ledger.groupId));
       if (!['Sundry Debtors', 'Sundry Creditors'].includes(grp?.name)) continue;
 
-      const refKey = `${String(ledger._id)}::${e.billRef || v.voucherNumber}`;
+      const lid = String(ledger._id);
       const isDebtor = grp.name === 'Sundry Debtors';
       // For Debtors: Dr increases receivable, Cr settles it. For Creditors: Cr increases payable, Dr settles it.
-      const delta = isDebtor
-        ? e.type === 'Dr' ? roundMoney(e.amount) : -roundMoney(e.amount)
-        : e.type === 'Cr' ? roundMoney(e.amount) : -roundMoney(e.amount);
+      const amt = roundMoney(e.amount);
+      if (amt <= 0) continue;
+      const isBillIncrease = isDebtor ? e.type === 'Dr' : e.type === 'Cr';
 
-      if (!bills.has(refKey)) {
-        bills.set(refKey, {
-          ledgerId: String(ledger._id),
+      const displayRef = String(e.billRef || v.referenceNumber || v.voucherNumber || '').trim();
+      const keyRef = normBillRef(displayRef);
+      const vNoRef = normBillRef(v.voucherNumber);
+
+      if (isBillIncrease) {
+        if (!billsByParty.has(lid)) billsByParty.set(lid, new Map());
+        if (!aliasByParty.has(lid)) aliasByParty.set(lid, new Map());
+        const pBills = billsByParty.get(lid);
+        const pAlias = aliasByParty.get(lid);
+
+        const primaryKey = keyRef || vNoRef || `VCH-${v._id || Math.random()}`;
+        if (!pBills.has(primaryKey)) {
+          pBills.set(primaryKey, {
+            ledgerId: lid,
+            ledgerName: ledger.name,
+            partyKind: isDebtor ? 'receivable' : 'payable',
+            billRef: displayRef || v.voucherNumber || primaryKey,
+            billDate: v.date,
+            dueDate: e.dueDate || v.date,
+            originalAmount: 0,
+            pendingAmount: 0,
+          });
+        }
+        const b = pBills.get(primaryKey);
+        b.originalAmount = roundMoney(b.originalAmount + amt);
+        b.pendingAmount = roundMoney(b.pendingAmount + amt);
+        if (e.dueDate) b.dueDate = e.dueDate;
+        if (vNoRef && vNoRef !== primaryKey) pAlias.set(vNoRef, primaryKey);
+        if (v.referenceNumber) {
+          const rNo = normBillRef(v.referenceNumber);
+          if (rNo && rNo !== primaryKey) pAlias.set(rNo, primaryKey);
+        }
+      } else {
+        settlements.push({
+          ledgerId: lid,
           ledgerName: ledger.name,
-          partyKind: isDebtor ? 'receivable' : 'payable',
-          billRef: e.billRef || v.voucherNumber,
-          billDate: v.date,
-          dueDate: e.dueDate || v.date,
-          originalAmount: 0,
-          pendingAmount: 0,
+          isDebtor,
+          amount: amt,
+          billType: e.billType || 'On Account',
+          refCandidates: [normBillRef(e.billRef), normBillRef(v.referenceNumber)].filter(Boolean),
+          date: v.date,
         });
       }
-      const b = bills.get(refKey);
-      if (delta > 0 && (e.billType === 'New Ref' || b.originalAmount === 0)) {
-        b.originalAmount = roundMoney(b.originalAmount + delta);
-        b.billDate = v.date;
-        if (e.dueDate) b.dueDate = e.dueDate;
+    }
+  }
+
+  // Pass 2: Apply exact normalized billRef matches first, then FIFO settle any remaining balance for the same party
+  for (const s of settlements) {
+    const pBills = billsByParty.get(s.ledgerId);
+    if (!pBills || pBills.size === 0) continue;
+    const pAlias = aliasByParty.get(s.ledgerId) || new Map();
+    let remaining = s.amount;
+
+    // 2a. Exact normalized ref match (case-insensitive, whitespace-insensitive, alias-aware)
+    for (const cand of s.refCandidates) {
+      if (remaining <= 0.01) break;
+      const targetKey = pBills.has(cand) ? cand : pAlias.get(cand);
+      if (!targetKey || !pBills.has(targetKey)) continue;
+      const bill = pBills.get(targetKey);
+      if (bill.pendingAmount <= 0.01) continue;
+      const applied = Math.min(bill.pendingAmount, remaining);
+      bill.pendingAmount = roundMoney(bill.pendingAmount - applied);
+      remaining = roundMoney(remaining - applied);
+    }
+
+    // 2b. FIFO settlement for On-Account receipts/payments or remaining overpayment on the same party
+    if (remaining > 0.01) {
+      const openSorted = Array.from(pBills.values())
+        .filter((b) => b.pendingAmount > 0.01)
+        .sort((a, b) => new Date(a.billDate || 0) - new Date(b.billDate || 0));
+      for (const bill of openSorted) {
+        if (remaining <= 0.01) break;
+        const applied = Math.min(bill.pendingAmount, remaining);
+        bill.pendingAmount = roundMoney(bill.pendingAmount - applied);
+        remaining = roundMoney(remaining - applied);
       }
-      b.pendingAmount = roundMoney(b.pendingAmount + delta);
     }
   }
 
   const receivables = [];
   const payables = [];
-  for (const b of bills.values()) {
-    if (b.pendingAmount <= 0.01) continue;
-    const ageDays = Math.max(0, Math.floor((refTime - new Date(b.dueDate || b.billDate).getTime()) / (24 * 3600 * 1000)));
-    const bucket = ageDays <= 30 ? '0-30' : ageDays <= 60 ? '31-60' : ageDays <= 90 ? '61-90' : '90+';
-    const row = { ...b, ageDays, bucket };
-    if (b.partyKind === 'receivable') receivables.push(row);
-    else payables.push(row);
+  for (const pBills of billsByParty.values()) {
+    for (const b of pBills.values()) {
+      if (b.pendingAmount <= 0.01) continue;
+      const ageDays = Math.max(0, Math.floor((refTime - new Date(b.dueDate || b.billDate).getTime()) / (24 * 3600 * 1000)));
+      const bucket = ageDays <= 30 ? '0-30' : ageDays <= 60 ? '31-60' : ageDays <= 90 ? '61-90' : '90+';
+      const row = { ...b, ageDays, bucket };
+      if (b.partyKind === 'receivable') receivables.push(row);
+      else payables.push(row);
+    }
   }
 
   return {
