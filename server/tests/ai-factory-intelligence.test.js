@@ -14,6 +14,7 @@ import { chunkTextByPages, cosineSimilarity } from '../src/modules/ai/services/r
 import { getAuthorizedToolDefinitions, executeAuthorizedTool } from '../src/modules/ai/tools/registry.js';
 import { getCandidateModelsForTier } from '../src/modules/ai/services/modelRouter.service.js';
 import { buildSystemPrompt } from '../src/modules/ai/services/context.service.js';
+import { findRelevantGuides } from '../src/modules/ai/services/erpGuide.service.js';
 
 test('AI config uses current GEMINI_MODEL env var by default', () => {
   const prev = process.env.GEMINI_MODEL;
@@ -40,6 +41,21 @@ test('Intent router assigns FAST, TOOL, RAG, ADVANCED and detects machine proced
   assert.equal(classifyRequest('Explain Fanuc G54 work offset procedure').tier, 'rag');
   assert.equal(classifyRequest('Compare root cause trends and optimize machining cycle strategy').tier, 'advanced');
   assert.equal(classifyRequest('I want to change the X coordinate in my CNC program').isMachineProcedure, true);
+  assert.equal(classifyRequest('how to add a new employee?').isHowTo, true);
+  assert.equal(classifyRequest('how to add a new employee?').needsTools, false);
+  assert.equal(classifyRequest('list all employees in my company').needsTools, true);
+  assert.equal(classifyRequest('tell me about my company and joining code').needsTools, true);
+});
+
+test('ERP navigation guide returns exact StockPilot paths scoped by role', () => {
+  const ownerGuides = findRelevantGuides('how to add employee', 'owner');
+  assert.ok(ownerGuides.length >= 1);
+  assert.equal(ownerGuides[0].navId, 'HR:directory');
+  assert.ok(ownerGuides[0].steps.some((s) => s.includes('Add Employee')));
+  const workerGuides = findRelevantGuides('how to add employee', 'worker');
+  assert.equal(workerGuides.some((g) => g.navId === 'HR:directory'), false);
+  const prompt = buildSystemPrompt({ user: { role: 'owner' }, moduleContext: 'Dashboard', erpGuides: ownerGuides });
+  assert.ok(prompt.includes('Employees & Org Chart'));
 });
 
 test('Model router cascades fallback models and system prompt includes live IST date', () => {
@@ -107,11 +123,22 @@ test('Sensitive field redaction and output secret sanitizer strip private data a
 
 test('Tool registry strictly hides and rejects unauthorized tools for worker & production roles', async () => {
   const workerTools = getAuthorizedToolDefinitions('worker').map((t) => t.name);
+  assert.ok(workerTools.includes('getCompanyProfile'));
   assert.ok(workerTools.includes('getMySelfServiceSummary'));
   assert.ok(workerTools.includes('searchManufacturingKnowledge'));
+  assert.equal(workerTools.includes('listEmployees'), false);
+  assert.equal(workerTools.includes('listTeamUsers'), false);
   assert.equal(workerTools.includes('getReceivablesPayables'), false);
   assert.equal(workerTools.includes('getOrder360Cost'), false);
   assert.equal(workerTools.includes('getAttendanceSummary'), false);
+
+  const ownerTools = getAuthorizedToolDefinitions('owner').map((t) => t.name);
+  assert.ok(ownerTools.includes('getCompanyProfile'));
+  assert.ok(ownerTools.includes('listEmployees'));
+  assert.ok(ownerTools.includes('listTeamUsers'));
+  assert.ok(ownerTools.includes('listCustomers'));
+  assert.ok(ownerTools.includes('listSuppliers'));
+  assert.ok(ownerTools.includes('listMachinesAndOperators'));
 
   const denied = await executeAuthorizedTool({
     name: 'getReceivablesPayables',

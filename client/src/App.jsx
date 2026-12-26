@@ -1401,7 +1401,7 @@ export default function App() {
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} modules={visibleModules} onSelect={openModule} />
       <AmbientSnow active={snowOn} busy={busy} />
       <Suspense fallback={null}>
-        <FactoryIntelligence request={activeRequest} user={user} currentPage={page} enabled={featureFlags?.factoryAI !== false} />
+        <FactoryIntelligence request={activeRequest} user={user} currentPage={page} enabled={featureFlags?.factoryAI !== false} onNavigate={openModule} />
       </Suspense>
     </div>
   );

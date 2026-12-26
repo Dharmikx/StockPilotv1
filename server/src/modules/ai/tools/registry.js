@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import {
+  Organization,
+  User,
   SalesOrder,
   JobWorkOrder,
   PurchaseOrder,
   GoodsReceipt,
   Dispatch,
+  Customer,
+  Supplier,
+  Operator,
   Product,
   Stock,
   ProductionBatch,
@@ -14,6 +19,7 @@ import {
   Machine,
   Inspection,
   Employee,
+  Shift,
   Attendance,
   LeaveRequest,
   PayrollRun,
@@ -44,6 +50,191 @@ const ALL_NON_VIEWER = [...new Set([...PROD_ROLES, ...QUAL_ROLES, ...STORE_ROLES
 const MAX_TOOL_OUTPUT_CHARS = 14000;
 
 export const TOOLS = [
+  {
+    name: 'getCompanyProfile',
+    description: 'Get the authenticated user’s company/organization profile (name, address, phone, email, GST, factoryType, status, employee/user/machine/product counts, and joining code for Owner/Admin).',
+    allowedRoles: ALL_NON_VIEWER,
+    inputSchema: z.object({}),
+    jsonSchema: { type: 'object', properties: {} },
+    async execute({ organizationId, role }) {
+      const [company, empCount, userCount, machineCount, productCount] = await Promise.all([
+        Organization.findById(organizationId)
+          .select('name gstNumber email address phone factoryType companyCode verified status featureFlags')
+          .lean(),
+        Employee.countDocuments({ organizationId, status: { $in: ['active', 'probation', 'on_notice'] } }),
+        User.countDocuments({ organizationId }),
+        Machine.countDocuments({ organizationId }),
+        Product.countDocuments({ organizationId, active: true }),
+      ]);
+      if (!company) return { found: false, message: 'Company record not found.' };
+      const isAdmin = ['owner', 'admin'].includes(role);
+      return {
+        found: true,
+        company: {
+          name: company.name,
+          address: company.address,
+          email: company.email,
+          phone: company.phone || 'Not set',
+          gstNumber: company.gstNumber || 'Not set',
+          factoryType: company.factoryType,
+          status: company.status,
+          verified: company.verified,
+          ...(isAdmin ? { joiningCode: company.companyCode || 'Not generated' } : {}),
+        },
+        counts: {
+          activeEmployees: empCount,
+          appUsers: userCount,
+          machines: machineCount,
+          activeProducts: productCount,
+        },
+      };
+    },
+  },
+  {
+    name: 'listEmployees',
+    description: 'List employees in the company directory with code, name, department, designation, employment type, status, joining date, work location, shift, reporting manager, email, and phone. Use when user asks who works in the company, employee names/list/roster, or searches for an employee.',
+    allowedRoles: [...HR_ROLES],
+    inputSchema: z.object({
+      search: z.string().max(80).optional(),
+      department: z.string().max(60).optional(),
+      status: z.enum(['all', 'active', 'probation', 'on_notice', 'exited']).optional(),
+    }),
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        search: { type: 'string', description: 'Optional filter by employee name, code, or designation' },
+        department: { type: 'string', description: 'Optional department name filter' },
+        status: { type: 'string', enum: ['all', 'active', 'probation', 'on_notice', 'exited'] },
+      },
+    },
+    async execute({ organizationId }, args) {
+      const filter = { organizationId };
+      if (args.status && args.status !== 'all') filter.status = args.status;
+      if (args.department) {
+        const esc = args.department.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.department = { $regex: esc, $options: 'i' };
+      }
+      if (args.search) {
+        const esc = args.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.$or = [
+          { name: { $regex: esc, $options: 'i' } },
+          { employeeCode: { $regex: esc, $options: 'i' } },
+          { designation: { $regex: esc, $options: 'i' } },
+        ];
+      }
+      const [items, total] = await Promise.all([
+        Employee.find(filter)
+          .populate('shiftId', 'name startTime endTime')
+          .populate('reportingManagerId', 'name employeeCode')
+          .select('employeeCode name email phone department designation employmentType status dateOfJoining workLocation shiftId reportingManagerId userId operatorId')
+          .sort({ employeeCode: 1 })
+          .limit(60)
+          .lean(),
+        Employee.countDocuments(filter),
+      ]);
+      return {
+        total,
+        returned: items.length,
+        employees: items.map((e) => ({
+          employeeCode: e.employeeCode,
+          name: e.name,
+          department: e.department,
+          designation: e.designation,
+          employmentType: e.employmentType,
+          status: e.status,
+          dateOfJoining: e.dateOfJoining ? new Date(e.dateOfJoining).toISOString().slice(0, 10) : '',
+          workLocation: e.workLocation || '',
+          shift: e.shiftId ? `${e.shiftId.name} (${e.shiftId.startTime}-${e.shiftId.endTime})` : 'Default',
+          reportingManager: e.reportingManagerId ? `${e.reportingManagerId.name} (${e.reportingManagerId.employeeCode})` : 'None',
+          email: e.email || '',
+          phone: e.phone || '',
+          loginLinked: Boolean(e.userId),
+          operatorLinked: Boolean(e.operatorId),
+        })),
+      };
+    },
+  },
+  {
+    name: 'listTeamUsers',
+    description: 'List app login user accounts in the company with name, email, assigned role, and requested role (Owner/Admin only).',
+    allowedRoles: ['owner', 'admin'],
+    inputSchema: z.object({}),
+    jsonSchema: { type: 'object', properties: {} },
+    async execute({ organizationId }) {
+      const users = await User.find({ organizationId })
+        .select('name email role requestedRole emailVerified createdAt')
+        .sort({ createdAt: -1 })
+        .limit(80)
+        .lean();
+      return {
+        total: users.length,
+        users: users.map((u) => ({
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          requestedRole: u.requestedRole,
+          emailVerified: u.emailVerified,
+        })),
+      };
+    },
+  },
+  {
+    name: 'listCustomers',
+    description: 'List or search company customers (name, code, state, GSTIN, phone, email).',
+    allowedRoles: [...STORE_ROLES, ...FIN_ROLES, ...PROD_ROLES],
+    inputSchema: z.object({ search: z.string().max(80).optional() }),
+    jsonSchema: { type: 'object', properties: { search: { type: 'string' } } },
+    async execute({ organizationId }, args) {
+      const filter = { organizationId };
+      if (args.search) {
+        const esc = args.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.$or = [{ name: { $regex: esc, $options: 'i' } }, { customerCode: { $regex: esc, $options: 'i' } }];
+      }
+      const [items, total] = await Promise.all([
+        Customer.find(filter).select('name customerCode state gstin phone email').sort({ name: 1 }).limit(50).lean(),
+        Customer.countDocuments(filter),
+      ]);
+      return { total, customers: items };
+    },
+  },
+  {
+    name: 'listSuppliers',
+    description: 'List or search company suppliers/vendors (name, state, GSTIN, phone, email).',
+    allowedRoles: [...STORE_ROLES, ...FIN_ROLES],
+    inputSchema: z.object({ search: z.string().max(80).optional() }),
+    jsonSchema: { type: 'object', properties: { search: { type: 'string' } } },
+    async execute({ organizationId }, args) {
+      const filter = { organizationId };
+      if (args.search) {
+        const esc = args.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.name = { $regex: esc, $options: 'i' };
+      }
+      const [items, total] = await Promise.all([
+        Supplier.find(filter).select('name state gstin phone email').sort({ name: 1 }).limit(50).lean(),
+        Supplier.countDocuments(filter),
+      ]);
+      return { total, suppliers: items };
+    },
+  },
+  {
+    name: 'listMachinesAndOperators',
+    description: 'List shopfloor machines (name, code, location) and operators (name, employee code, active status).',
+    allowedRoles: [...PROD_ROLES, ...QUAL_ROLES, ...HR_ROLES],
+    inputSchema: z.object({}),
+    jsonSchema: { type: 'object', properties: {} },
+    async execute({ organizationId }) {
+      const [machines, operators] = await Promise.all([
+        Machine.find({ organizationId }).select('name code location').sort({ code: 1 }).limit(80).lean(),
+        Operator.find({ organizationId }).select('name employeeCode active').sort({ employeeCode: 1 }).limit(80).lean(),
+      ]);
+      return {
+        machineCount: machines.length,
+        machines,
+        operatorCount: operators.length,
+        operators,
+      };
+    },
+  },
   {
     name: 'getProductionSummary',
     description: 'Get live production output (good, reject, scrap), open work orders, and delayed orders for a date (YYYY-MM-DD).',

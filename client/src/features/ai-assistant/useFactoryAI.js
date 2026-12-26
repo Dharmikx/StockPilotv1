@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../../lib/api.js';
 
 export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
@@ -7,8 +7,21 @@ export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
   const [messages, setMessages] = useState([]);
   const [streaming, setStreaming] = useState(false);
   const [statusText, setStatusText] = useState('');
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState('');
   const abortRef = useRef(null);
+  const startTimeRef = useRef(0);
+
+  // Live thinking timer ticking every 100ms while waiting/streaming
+  useEffect(() => {
+    if (!streaming) return undefined;
+    startTimeRef.current = Date.now();
+    setElapsedMs(0);
+    const id = window.setInterval(() => {
+      setElapsedMs(Date.now() - startTimeRef.current);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [streaming]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -66,7 +79,7 @@ export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
     setMessages((prev) => [
       ...prev,
       { _id: tempUserId, role: 'user', content: clean },
-      { _id: tempAsstId, role: 'assistant', content: '', citations: [], toolCalls: [], streaming: true },
+      { _id: tempAsstId, role: 'assistant', content: '', citations: [], toolCalls: [], navLinks: [], streaming: true },
     ]);
 
     const controller = new AbortController();
@@ -121,10 +134,12 @@ export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
             setActiveId(payload.conversationId);
           } else if (eventName === 'status') {
             setStatusText(payload.text || '');
+          } else if (eventName === 'nav_links') {
+            setMessages((prev) => prev.map((m) => (m._id === tempAsstId ? { ...m, navLinks: payload.navLinks || [] } : m)));
           } else if (eventName === 'tool_start') {
             setStatusText(`Checking ERP (${payload.name})…`);
           } else if (eventName === 'tool_end') {
-            setStatusText('Synthesizing answer…');
+            setStatusText('Synthesizing live ERP answer…');
           } else if (eventName === 'citations') {
             setMessages((prev) => prev.map((m) => (m._id === tempAsstId ? { ...m, citations: payload.citations || [] } : m)));
           } else if (eventName === 'token') {
@@ -134,7 +149,15 @@ export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
             setMessages((prev) =>
               prev.map((m) =>
                 m._id === tempAsstId
-                  ? { ...m, _id: payload.messageId || tempAsstId, streaming: false, confidenceLabel: payload.confidenceLabel, toolCalls: payload.toolCalls || m.toolCalls, latencyMs: payload.latencyMs }
+                  ? {
+                      ...m,
+                      _id: payload.messageId || tempAsstId,
+                      streaming: false,
+                      confidenceLabel: payload.confidenceLabel,
+                      toolCalls: payload.toolCalls || m.toolCalls,
+                      navLinks: payload.navLinks || m.navLinks,
+                      latencyMs: payload.latencyMs,
+                    }
                   : m,
               ),
             );
@@ -164,6 +187,7 @@ export function useFactoryAI({ request, currentPage = 'Dashboard' }) {
     messages,
     streaming,
     statusText,
+    elapsedMs,
     error,
     setError,
     loadConversations,

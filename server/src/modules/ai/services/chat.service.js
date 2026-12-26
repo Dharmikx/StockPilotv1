@@ -9,6 +9,7 @@ import {
   MACHINE_SAFETY_FOOTER,
 } from './safety.service.js';
 import { buildSystemPrompt } from './context.service.js';
+import { findRelevantGuides } from './erpGuide.service.js';
 import { searchKnowledge } from './rag.service.js';
 import { getAuthorizedToolDefinitions, executeAuthorizedTool } from '../tools/registry.js';
 import { generateWithRouting, streamWithRouting, isAnyProviderConfigured } from './modelRouter.service.js';
@@ -131,7 +132,20 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
       return res.end();
     }
 
-    // 4. Retrieve authorized RAG context when relevant
+    // 4. Retrieve authorized ERP navigation guides (exact sidebar paths, forms & buttons)
+    const erpGuides = findRelevantGuides(messageText, user.role, 3);
+    const navLinks = erpGuides.map((g) => ({
+      navId: g.navId,
+      page: g.page,
+      subTab: g.subTab || null,
+      label: g.label,
+      title: g.title,
+    }));
+    if (navLinks.length) {
+      sseSend(res, 'nav_links', { navLinks });
+    }
+
+    // 5. Retrieve authorized RAG context when relevant
     let ragChunks = [];
     if (intent.needsRag || intent.isMachineProcedure) {
       sseSend(res, 'status', { text: 'Searching approved manuals & SOPs…' });
@@ -178,6 +192,7 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
       user,
       moduleContext,
       ragChunks,
+      erpGuides,
       machineMissing,
       hasTools: authorizedTools.length > 0,
     });
@@ -192,13 +207,16 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
     // 8. Tool-calling loop (max 3 hops) when ERP tools are enabled
     if (authorizedTools.length > 0) {
       let workingMessages = [...messages];
+      let gotFinalText = false;
       for (let hop = 0; hop < cfg.maxToolHops; hop += 1) {
         if (abortController.signal.aborted) break;
+        const isLastHop = hop === cfg.maxToolHops - 1;
+        // On final hop (or if we already ran tools and are synthesizing), allow clean text answer
         const step = await generateWithRouting({
           tier: intent.tier,
           systemPrompt,
           messages: workingMessages,
-          tools: authorizedTools,
+          tools: isLastHop ? [] : authorizedTools,
           signal: abortController.signal,
         });
         usedProvider = step.provider;
@@ -208,6 +226,7 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
 
         if (!step.toolCalls?.length) {
           fullText = sanitizeOutput(step.text || '');
+          gotFinalText = Boolean(fullText.trim());
           // Stream final synthesized answer cleanly in chunks for instant UI feel
           const parts = fullText.match(/[\s\S]{1,80}/g) || [];
           for (const chunk of parts) {
@@ -238,9 +257,30 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
 
         workingMessages = [
           ...workingMessages,
-          { role: 'assistant', content: `Tool calls executed: ${toolResults.map((t) => t.tool).join(', ')}` },
-          { role: 'user', content: `Authorized Live ERP Tool Results (use strictly these facts, never invent missing figures):\n${JSON.stringify(toolResults)}` },
+          { role: 'assistant', content: `I checked the authorized StockPilot ERP tools: ${toolResults.map((t) => t.tool).join(', ')}.` },
+          { role: 'user', content: `Authorized Live ERP Tool Results (answer the user directly using ONLY these real names, codes, and numbers in clean Markdown; do NOT call tools again unless essential data is still missing):\n${JSON.stringify(toolResults)}` },
         ];
+      }
+
+      if (!gotFinalText && !abortController.signal.aborted && toolCallLog.length > 0) {
+        sseSend(res, 'status', { text: 'Formatting live ERP answer…' });
+        const finalStep = await generateWithRouting({
+          tier: 'fast',
+          systemPrompt,
+          messages: workingMessages,
+          tools: [],
+          signal: abortController.signal,
+        });
+        usedProvider = finalStep.provider;
+        usedModel = finalStep.model;
+        totalIn += finalStep.usage?.inputTokens || 0;
+        totalOut += finalStep.usage?.outputTokens || 0;
+        fullText = sanitizeOutput(finalStep.text || '');
+        const parts = fullText.match(/[\s\S]{1,80}/g) || [];
+        for (const chunk of parts) {
+          if (abortController.signal.aborted) break;
+          sseSend(res, 'token', { text: chunk });
+        }
       }
     } else {
       // Pure SSE Streaming path (FAST / ADVANCED / RAG)
@@ -320,6 +360,7 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
       messageId: String(assistantMsg._id),
       confidenceLabel,
       toolCalls: toolCallLog,
+      navLinks,
       usage: { inputTokens: totalIn, outputTokens: totalOut, estimatedCostUsd },
       latencyMs,
     });

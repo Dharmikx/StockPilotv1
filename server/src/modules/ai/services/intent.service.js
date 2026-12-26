@@ -1,6 +1,8 @@
 // Hybrid deterministic intent & complexity router for Factory Intelligence.
 
-const ERP_KEYWORDS = /\b(today|aaj|pending|order|orders|so-|po-|wo-|batch|production|output|manufactured|machine|downtime|breakdown|efficiency|inventory|stock|low stock|shortage|consume|consumption|wastage|inward|grn|dispatch|quality|inspection|ncr|reject|rejection|defect|purchase|sales|receivable|payable|profit|revenue|expense|voucher|invoice|gst|employee|staff|attendance|present|absent|leave|salary|payslip|overtime|ot|cost|pmi|screw jack|work order|setup)\b/i;
+const ERP_KEYWORDS = /\b(today|aaj|pending|order|orders|so-|po-|wo-|batch|production|output|manufactured|machine|machines|downtime|breakdown|efficiency|inventory|stock|low stock|shortage|consume|consumption|wastage|inward|grn|dispatch|quality|inspection|ncr|reject|rejection|defect|purchase|sales|receivable|payable|profit|revenue|expense|voucher|invoice|gst|employee|employees|staff|worker|workers|operator|operators|roster|headcount|team|user|users|member|members|company|organization|org|joining code|company code|customer|customers|client|clients|supplier|suppliers|vendor|vendors|product|products|sku|skus|attendance|present|absent|leave|salary|payslip|overtime|ot|cost|pmi|screw jack|work order|setup|my role|who works|how many|list all|show all|directory)\b/i;
+
+const HOWTO_KEYWORDS = /\b(how\s+(to|do\s+i|can\s+i)|where\s+(is|can\s+i|do\s+i|to)|steps?\s+to|guide\s+me\s+to|navigate|open\s+the|create\s+a|add\s+a|add\s+an|add\s+new|onboard|register|post\s+a|run\s+payroll|import\s+bill|import\s+pdf|mark\s+attendance|approve\s+user|toggle\s+module|enable\s+module)\b/i;
 
 const RAG_KEYWORDS = /\b(manual|sop|standard|procedure|fanuc|siemens|sinumerik|mitsubishi|haas|controller|alarm|error code|x coordinate|y coordinate|z coordinate|g-code|gcode|m-code|mcode|offset|work offset|g54|g55|wear offset|tool offset|program edit|calibration|iso|gd&t|gdt|tolerance|surface finish|feed|speed|rpm|insert grade|coolant|lubrication|preventive maintenance|checklist)\b/i;
 
@@ -21,8 +23,11 @@ export function classifyRequest(text = '', moduleContext = '') {
   }
 
   const hasPotentialSensitiveAsk = CONFIDENTIAL_PATTERNS.test(q);
+  const isHowTo = HOWTO_KEYWORDS.test(q);
   const needsRag = RAG_KEYWORDS.test(q);
-  const needsTools = ERP_KEYWORDS.test(q) || /my\s+(salary|attendance|leave|overtime|ot|in\s*time|out\s*time|payslip)/i.test(q);
+  // Pure "how to X" navigation questions should answer immediately with exact ERP steps without waiting on DB tools unless user also asks for live data
+  const asksLiveData = /\b(how many|list|show|who|count|total|pending|today|current|status|name|names|details|my company|joining code|company code|employees in|users in)\b/i.test(q);
+  const needsTools = (!isHowTo || asksLiveData) && (ERP_KEYWORDS.test(q) || /my\s+(salary|attendance|leave|overtime|ot|in\s*time|out\s*time|payslip|company|role)/i.test(q));
   const isComplex = COMPLEX_KEYWORDS.test(q) || q.length > 260;
   const isMachineProcedure = MACHINE_PROCEDURE_KEYWORDS.test(q) && MACHINE_CONTEXT_KEYWORDS.test(q);
 
@@ -32,7 +37,7 @@ export function classifyRequest(text = '', moduleContext = '') {
   else if (isComplex) tier = 'advanced';
   else if (/production|quality|store|finance|hr/i.test(moduleContext) && q.length > 100) tier = 'advanced';
 
-  return { tier, needsTools, needsRag, isMachineProcedure, hasPotentialSensitiveAsk };
+  return { tier, needsTools, needsRag, isHowTo, isMachineProcedure, hasPotentialSensitiveAsk };
 }
 
 export function detectMissingMachineDetails(question = '') {

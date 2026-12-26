@@ -19,7 +19,7 @@ function toGeminiTools(tools = []) {
       functionDeclarations: tools.map((t) => ({
         name: t.name,
         description: t.description,
-        parameters: t.jsonSchema || { type: 'object', properties: {} },
+        parametersJsonSchema: t.jsonSchema || { type: 'object', properties: {} },
       })),
     },
   ];
