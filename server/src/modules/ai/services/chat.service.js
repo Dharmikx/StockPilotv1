@@ -32,7 +32,10 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
   res.flushHeaders?.();
 
   const abortController = new AbortController();
-  req.on('close', () => {
+  // IMPORTANT: listen on res.on('close'), NOT req.on('close')!
+  // On Node 18+/20+, req emits 'close' immediately after POST body is consumed,
+  // which would prematurely abort every request before Gemini can respond.
+  res.on('close', () => {
     if (!res.writableEnded) abortController.abort();
   });
 
@@ -322,8 +325,27 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
     });
     res.end();
   } catch (err) {
+    console.error('[FactoryAI] Chat error:', {
+      name: err?.name,
+      status: err?.status || err?.code,
+      message: err?.message,
+    });
     if (err?.name !== 'AbortError') {
-      sseSend(res, 'error', { message: err?.status < 500 ? err.message : 'Factory Intelligence encountered a temporary error. Please try again.' });
+      const rawMsg = String(err?.message || '');
+      const status = Number(err?.status || err?.code || 0);
+      let userMsg = 'Factory Intelligence encountered a temporary error. Please try again.';
+      if (status === 401 || status === 403 || /api[_\s-]*key|permission|invalid.*key|unauthenticated/i.test(rawMsg)) {
+        userMsg = 'AI API key error: Please verify GEMINI_API_KEY in server environment variables.';
+      } else if (status === 429 || /quota|rate.?limit|resource_exhausted/i.test(rawMsg)) {
+        userMsg = 'AI provider quota/rate limit reached. Wait a minute or add a fresh API key.';
+      } else if (status === 404 || /not found|model.*not/i.test(rawMsg)) {
+        userMsg = 'Configured Gemini model was not found. Check GEMINI_MODEL in server environment variables.';
+      } else if (status < 500 && rawMsg) {
+        userMsg = rawMsg;
+      } else if (/timeout|timed out|aborted/i.test(rawMsg)) {
+        userMsg = 'AI provider timed out. Please retry in a moment.';
+      }
+      sseSend(res, 'error', { message: userMsg });
     }
     if (!res.writableEnded) res.end();
   } finally {

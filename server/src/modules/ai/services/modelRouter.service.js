@@ -25,12 +25,24 @@ function getProviderList() {
   return list;
 }
 
-export function resolveModelForTier(tier, providerName) {
+export function getCandidateModelsForTier(tier, providerName) {
   const cfg = getAIConfig();
   if (providerName === 'openai') {
-    return tier === 'advanced' ? cfg.models.openaiAdvanced : cfg.models.openaiFast;
+    const primary = tier === 'advanced' ? cfg.models.openaiAdvanced : cfg.models.openaiFast;
+    return [primary, 'gpt-4o-mini'].filter((v, i, a) => v && a.indexOf(v) === i);
   }
-  return cfg.models[tier] || cfg.models.fast;
+  // Match the proven cascade already working in docExtractor.js, keeping configured model first
+  return [
+    cfg.models[tier] || cfg.models.fast,
+    'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen',
+    'gemini-2.5-flash',
+  ].filter((v, i, a) => v && a.indexOf(v) === i);
+}
+
+export function resolveModelForTier(tier, providerName) {
+  return getCandidateModelsForTier(tier, providerName)[0];
 }
 
 export function getMaxTokensForTier(tier) {
@@ -51,9 +63,10 @@ export async function generateWithRouting({ tier = 'fast', systemPrompt, message
 
   let lastErr = null;
   for (const provider of providers) {
-    const model = resolveModelForTier(tier, provider.name);
-    for (let attempt = 0; attempt <= cfg.maxRetries; attempt += 1) {
+    const models = getCandidateModelsForTier(tier, provider.name);
+    for (const model of models) {
       if (signal?.aborted) throw Object.assign(new Error('Request cancelled'), { name: 'AbortError' });
+      const callSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
       try {
         return await provider.generate({
           model,
@@ -62,14 +75,15 @@ export async function generateWithRouting({ tier = 'fast', systemPrompt, message
           tools,
           maxOutputTokens: getMaxTokensForTier(tier),
           temperature,
-          signal,
+          signal: callSignal,
         });
       } catch (err) {
         lastErr = err;
+        console.warn(`[FactoryAI] generate failed (${provider.name}/${model}):`, err?.status || '', err?.message || err);
+        if (signal?.aborted) throw err;
         const status = Number(err?.status || err?.code || 0);
-        const retryable = status === 429 || status >= 500 || /timeout|rate|overloaded|unavailable/i.test(String(err?.message || ''));
-        if (!retryable || attempt === cfg.maxRetries) break;
-        await sleep(300 * 2 ** attempt);
+        // Invalid API key won't succeed on another model of the same provider — fail fast to fallback provider
+        if (status === 401 || status === 403 || /api[_\s-]*key.*invalid/i.test(String(err?.message || ''))) break;
       }
     }
   }
@@ -84,26 +98,33 @@ export async function* streamWithRouting({ tier = 'fast', systemPrompt, messages
 
   let lastErr = null;
   for (const provider of providers) {
-    const model = resolveModelForTier(tier, provider.name);
-    try {
-      yield { type: 'meta', provider: provider.name, model };
-      let emitted = false;
-      for await (const ev of provider.stream({
-        model,
-        systemPrompt,
-        messages,
-        tools,
-        maxOutputTokens: getMaxTokensForTier(tier),
-        temperature,
-        signal,
-      })) {
-        emitted = true;
-        yield ev;
-      }
-      if (emitted) return;
-    } catch (err) {
-      lastErr = err;
+    const models = getCandidateModelsForTier(tier, provider.name);
+    for (const model of models) {
       if (signal?.aborted) return;
+      const callSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
+      try {
+        yield { type: 'meta', provider: provider.name, model };
+        let emitted = false;
+        for await (const ev of provider.stream({
+          model,
+          systemPrompt,
+          messages,
+          tools,
+          maxOutputTokens: getMaxTokensForTier(tier),
+          temperature,
+          signal: callSignal,
+        })) {
+          if (ev.type === 'text' || ev.type === 'tool_calls') emitted = true;
+          yield ev;
+        }
+        if (emitted) return;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[FactoryAI] stream failed (${provider.name}/${model}):`, err?.status || '', err?.message || err);
+        if (signal?.aborted) return;
+        const status = Number(err?.status || err?.code || 0);
+        if (status === 401 || status === 403 || /api[_\s-]*key.*invalid/i.test(String(err?.message || ''))) break;
+      }
     }
   }
   throw lastErr || new Error('Streaming failed on all configured AI providers');

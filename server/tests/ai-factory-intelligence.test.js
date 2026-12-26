@@ -12,6 +12,8 @@ import {
 } from '../src/modules/ai/services/safety.service.js';
 import { chunkTextByPages, cosineSimilarity } from '../src/modules/ai/services/rag.service.js';
 import { getAuthorizedToolDefinitions, executeAuthorizedTool } from '../src/modules/ai/tools/registry.js';
+import { getCandidateModelsForTier } from '../src/modules/ai/services/modelRouter.service.js';
+import { buildSystemPrompt } from '../src/modules/ai/services/context.service.js';
 
 test('AI config uses current GEMINI_MODEL env var by default', () => {
   const prev = process.env.GEMINI_MODEL;
@@ -31,11 +33,21 @@ test('AI config uses current GEMINI_MODEL env var by default', () => {
 
 test('Intent router assigns FAST, TOOL, RAG, ADVANCED and detects machine procedures', () => {
   assert.equal(classifyRequest('Hello!').tier, 'fast');
+  assert.equal(classifyRequest('what date is today??').tier, 'fast');
+  assert.equal(classifyRequest('what date is today??').needsTools, false);
   assert.equal(classifyRequest("What is today's production?").tier, 'tool');
   assert.equal(classifyRequest('Show my attendance and salary slip').tier, 'tool');
   assert.equal(classifyRequest('Explain Fanuc G54 work offset procedure').tier, 'rag');
   assert.equal(classifyRequest('Compare root cause trends and optimize machining cycle strategy').tier, 'advanced');
   assert.equal(classifyRequest('I want to change the X coordinate in my CNC program').isMachineProcedure, true);
+});
+
+test('Model router cascades fallback models and system prompt includes live IST date', () => {
+  const models = getCandidateModelsForTier('fast', 'gemini');
+  assert.ok(models.length >= 2);
+  assert.ok(models.includes('gemini-3.1-flash-lite'));
+  const prompt = buildSystemPrompt({ user: { role: 'owner' }, moduleContext: 'Dashboard' });
+  assert.ok(prompt.includes('Current Date & Time (IST):'));
 });
 
 test('Machine-specific guidance requests missing manufacturer, model, controller and coord system', () => {

@@ -15,7 +15,8 @@ const CONFIDENTIAL_PATTERNS = /\b(ceo\s*salary|owner\s*salary|director\s*salary|
 export function classifyRequest(text = '', moduleContext = '') {
   const q = String(text || '').trim();
   const isGreeting = /^(hi|hello|hey|namaste|good\s*(morning|afternoon|evening)|thanks|thank you|ok|bye)[!. ]*$/i.test(q);
-  if (isGreeting) {
+  const isDateTimeQ = /\b(what\s+(is\s+)?(the\s+)?(date|time|day)|today'?s?\s+date|date\s+(is\s+)?today|time\s+now)\b/i.test(q);
+  if (isGreeting || isDateTimeQ) {
     return { tier: 'fast', needsTools: false, needsRag: false, isMachineProcedure: false, hasPotentialSensitiveAsk: false };
   }
 

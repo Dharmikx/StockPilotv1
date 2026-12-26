@@ -2,9 +2,10 @@ import { wrapUntrustedChunk } from './safety.service.js';
 
 export function buildSystemPrompt({ user, moduleContext = 'Dashboard', ragChunks = [], machineMissing = [], hasTools = false }) {
   const roleLabel = String(user?.role || 'viewer').replaceAll('_', ' ');
+  const nowIst = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });
   const sections = [
     `You are **Factory Intelligence**, the AI Manufacturing & ERP Intelligence Assistant integrated inside StockPilot ERP.`,
-    `Active User Role: ${roleLabel}. Active ERP Module: ${moduleContext}.`,
+    `Current Date & Time (IST): ${nowIst}. Active User Role: ${roleLabel}. Active ERP Module: ${moduleContext}.`,
     `Strict Security & Honesty Rules:
 - You have NO direct database access. Only use data returned by authorized tools or verified documents provided below.
 - Never claim to know confidential values (salaries, profits, bank details, passwords) unless explicitly provided by an authorized tool output.
