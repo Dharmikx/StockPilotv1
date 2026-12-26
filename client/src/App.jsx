@@ -53,6 +53,7 @@ const StoresV2Page = React.lazy(() => import('./features/stores-v2/StoresV2Page.
 const FinanceV2Page = React.lazy(() => import('./features/finance-v2/FinanceV2Page.jsx'));
 const HRV2Page = React.lazy(() => import('./features/hr-v2/HRV2Page.jsx'));
 const OwnerV2Page = React.lazy(() => import('./features/owner-v2/OwnerV2Page.jsx'));
+const FactoryIntelligence = React.lazy(() => import('./features/ai-assistant/FactoryIntelligence.jsx'));
 
 const PAGE_ENDPOINTS = {
   Products: ['products'],
@@ -566,6 +567,9 @@ export default function App() {
           </header>
           <Suspense fallback={<section className="panel"><div className="skeleton" style={{ height: 220 }} /></section>}>
             <WorkerPortal request={request} user={user} company={data.company?.company} />
+          </Suspense>
+          <Suspense fallback={null}>
+            <FactoryIntelligence request={request} user={user} currentPage="Worker Portal" enabled={data.company?.company?.featureFlags?.factoryAI !== false} />
           </Suspense>
           <footer>StockPilot Worker Self-Service Portal</footer>
         </main>
@@ -1396,6 +1400,9 @@ export default function App() {
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} modules={visibleModules} onSelect={openModule} />
       <AmbientSnow active={snowOn} busy={busy} />
+      <Suspense fallback={null}>
+        <FactoryIntelligence request={activeRequest} user={user} currentPage={page} enabled={featureFlags?.factoryAI !== false} />
+      </Suspense>
     </div>
   );
 }

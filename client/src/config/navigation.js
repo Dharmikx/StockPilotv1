@@ -50,6 +50,7 @@ export const DOMAIN_GROUPS = [
 ];
 
 export const FEATURE_META = [
+  { key: 'factoryAI', label: 'Factory Intelligence AI Assistant', desc: 'Unified floating AI chatbot for live ERP data, manufacturing engineering, manuals/SOPs (RAG), and role-scoped insights.' },
   { key: 'ownerV2', label: 'Executive Owner Cockpit v2 (Factory Today & Voice Ask)', desc: 'Unified plant today view, Needs Attention queue, daily digest & safe Hindi/English voice Q&A.' },
   { key: 'setupOperations', label: 'Setup-wise Operations & WIP Transfers', desc: 'Multi-setup routing execution, setup rework, and partial transfers between machines.' },
   { key: 'productionV2', label: 'Production Control v2 (Fast Mobile Entry & Delay Risk)', desc: 'Mobile fast entry, photo/voice AI drafts, 7-day delay risk alerts, BOM shortage & safe Q&A.' },

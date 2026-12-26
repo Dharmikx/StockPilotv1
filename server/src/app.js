@@ -15,6 +15,7 @@ import storesV2Router from "./modules/stores-v2/routes.js";
 import financeV2Router from "./modules/finance-v2/routes.js";
 import hrV2Router from "./modules/hr-v2/routes.js";
 import ownerV2Router from "./modules/owner-v2/routes.js";
+import factoryAIRouter from "./modules/ai/routes.js";
 import { auth } from "./middleware/auth.js";
 import { connectDB } from "./lib/db.js";
 
@@ -208,6 +209,7 @@ app.use("/api/v2/stores", auth, storesV2Router);
 app.use("/api/v2/finance", auth, financeV2Router);
 app.use("/api/v2/hr", auth, hrV2Router);
 app.use("/api/v2/owner", auth, ownerV2Router);
+app.use("/api/ai", auth, factoryAIRouter);
 app.use("/api", api);
 
 app.use((req, res) => res.status(404).json({ error: "Route not found" }));

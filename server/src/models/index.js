@@ -22,6 +22,7 @@ const featureFlagsSchema = new Schema(
     financeV2: { type: Boolean, default: true },
     hrV2: { type: Boolean, default: true },
     ownerV2: { type: Boolean, default: true },
+    factoryAI: { type: Boolean, default: true },
   },
   { _id: false },
 );

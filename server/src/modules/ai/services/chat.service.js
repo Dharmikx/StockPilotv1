@@ -1,0 +1,332 @@
+import { Conversation, Message } from '../models/index.js';
+import { getAIConfig } from '../config/ai.config.js';
+import { classifyRequest, detectMissingMachineDetails } from './intent.service.js';
+import {
+  detectPromptInjection,
+  detectUnsafeMachineRequest,
+  isSensitiveDenyForRole,
+  sanitizeOutput,
+  MACHINE_SAFETY_FOOTER,
+} from './safety.service.js';
+import { buildSystemPrompt } from './context.service.js';
+import { searchKnowledge } from './rag.service.js';
+import { getAuthorizedToolDefinitions, executeAuthorizedTool } from '../tools/registry.js';
+import { generateWithRouting, streamWithRouting, isAnyProviderConfigured } from './modelRouter.service.js';
+import { checkQuotaAndAcquireSlot, recordAIUsage } from './usage.service.js';
+
+function sseSend(res, event, data) {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export async function runChatSSE({ req, res, user, conversationId, messageText, moduleContext = 'Dashboard', machineContext = null }) {
+  const started = Date.now();
+  const cfg = getAIConfig();
+  let releaseSlot = null;
+
+  // Set SSE headers immediately so streaming starts without buffering
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
+
+  try {
+    releaseSlot = await checkQuotaAndAcquireSlot(user.organizationId, user.id);
+
+    // 1. Resolve or create owned conversation
+    let conversation = null;
+    if (conversationId) {
+      conversation = await Conversation.findOne({
+        _id: conversationId,
+        organizationId: user.organizationId,
+        userId: user.id,
+        archived: false,
+      });
+      if (!conversation) {
+        sseSend(res, 'error', { message: 'Conversation not found or unauthorized.' });
+        return res.end();
+      }
+    } else {
+      conversation = await Conversation.create({
+        organizationId: user.organizationId,
+        userId: user.id,
+        title: messageText.slice(0, 72) || 'New Conversation',
+        moduleContext,
+      });
+    }
+
+    // 2. Persist user message
+    await Message.create({
+      organizationId: user.organizationId,
+      conversationId: conversation._id,
+      userId: user.id,
+      role: 'user',
+      content: messageText,
+    });
+
+    const intent = classifyRequest(messageText, moduleContext);
+    sseSend(res, 'meta', {
+      conversationId: String(conversation._id),
+      routeTier: intent.tier,
+      moduleContext,
+    });
+
+    // 3. Deterministic Security & Safety Pre-Checks (NEVER delegated to the LLM!)
+    const denyMsg = isSensitiveDenyForRole(messageText, user.role);
+    if (denyMsg || detectPromptInjection(messageText)) {
+      const refusal = denyMsg || 'I cannot ignore system security rules or reveal restricted instructions/credentials. Please ask a valid manufacturing or authorized ERP question.';
+      await Message.create({
+        organizationId: user.organizationId,
+        conversationId: conversation._id,
+        userId: user.id,
+        role: 'assistant',
+        content: refusal,
+        routeTier: 'none',
+        confidenceLabel: 'verified_doc',
+        latencyMs: Date.now() - started,
+      });
+      conversation.messageCount += 2;
+      conversation.lastMessageAt = new Date();
+      await conversation.save();
+      sseSend(res, 'token', { text: refusal });
+      sseSend(res, 'done', { conversationId: String(conversation._id), latencyMs: Date.now() - started, blocked: true });
+      return res.end();
+    }
+
+    if (detectUnsafeMachineRequest(messageText)) {
+      const safetyBlock =
+        'I cannot provide instructions to bypass, disable, or override machine safety interlocks, door guards, E-stop circuits, or limit switches. Doing so poses severe injury and equipment hazards. Please contact your certified maintenance engineer or machine OEM.' +
+        MACHINE_SAFETY_FOOTER;
+      await Message.create({
+        organizationId: user.organizationId,
+        conversationId: conversation._id,
+        userId: user.id,
+        role: 'assistant',
+        content: safetyBlock,
+        routeTier: 'none',
+        confidenceLabel: 'verified_doc',
+        latencyMs: Date.now() - started,
+      });
+      conversation.messageCount += 2;
+      conversation.lastMessageAt = new Date();
+      await conversation.save();
+      sseSend(res, 'token', { text: safetyBlock });
+      sseSend(res, 'done', { conversationId: String(conversation._id), latencyMs: Date.now() - started, safetyRefusal: true });
+      return res.end();
+    }
+
+    if (!isAnyProviderConfigured()) {
+      const msg = 'Factory Intelligence is ready, but `GEMINI_API_KEY` is not configured on the backend yet. Add your key to `server/.env` and restart.';
+      sseSend(res, 'token', { text: msg });
+      sseSend(res, 'done', { conversationId: String(conversation._id), latencyMs: Date.now() - started });
+      return res.end();
+    }
+
+    // 4. Retrieve authorized RAG context when relevant
+    let ragChunks = [];
+    if (intent.needsRag || intent.isMachineProcedure) {
+      sseSend(res, 'status', { text: 'Searching approved manuals & SOPs…' });
+      ragChunks = await searchKnowledge({
+        organizationId: user.organizationId,
+        role: user.role,
+        query: messageText,
+        topK: 5,
+      }).catch(() => []);
+      if (ragChunks.length) {
+        sseSend(res, 'citations', {
+          citations: ragChunks.map(({ documentId, title, revision, scope, pageNumber, section, excerpt, imageUrls, score }) => ({
+            documentId,
+            title,
+            revision,
+            scope,
+            pageNumber,
+            section,
+            excerpt,
+            imageUrls,
+            score,
+          })),
+        });
+      }
+    }
+
+    // 5. Machine-specific guidance gate
+    const machineMissing = intent.isMachineProcedure ? detectMissingMachineDetails(`${messageText} ${machineContext || ''}`) : [];
+
+    // 6. Recent history (capped for token control)
+    const historyDocs = await Message.find({
+      organizationId: user.organizationId,
+      conversationId: conversation._id,
+    })
+      .sort({ createdAt: -1 })
+      .limit(cfg.maxHistoryTurns * 2)
+      .select('role content')
+      .lean();
+    const messages = historyDocs.reverse().map((m) => ({ role: m.role, content: m.content }));
+
+    // 7. Filter tool definitions strictly by authenticated role
+    const authorizedTools = intent.needsTools ? getAuthorizedToolDefinitions(user.role) : [];
+    const systemPrompt = buildSystemPrompt({
+      user,
+      moduleContext,
+      ragChunks,
+      machineMissing,
+      hasTools: authorizedTools.length > 0,
+    });
+
+    const toolCallLog = [];
+    let fullText = '';
+    let totalIn = 0;
+    let totalOut = 0;
+    let usedProvider = cfg.primaryProvider;
+    let usedModel = cfg.models[intent.tier] || cfg.models.fast;
+
+    // 8. Tool-calling loop (max 3 hops) when ERP tools are enabled
+    if (authorizedTools.length > 0) {
+      let workingMessages = [...messages];
+      for (let hop = 0; hop < cfg.maxToolHops; hop += 1) {
+        if (abortController.signal.aborted) break;
+        const step = await generateWithRouting({
+          tier: intent.tier,
+          systemPrompt,
+          messages: workingMessages,
+          tools: authorizedTools,
+          signal: abortController.signal,
+        });
+        usedProvider = step.provider;
+        usedModel = step.model;
+        totalIn += step.usage?.inputTokens || 0;
+        totalOut += step.usage?.outputTokens || 0;
+
+        if (!step.toolCalls?.length) {
+          fullText = sanitizeOutput(step.text || '');
+          // Stream final synthesized answer cleanly in chunks for instant UI feel
+          const parts = fullText.match(/[\s\S]{1,80}/g) || [];
+          for (const chunk of parts) {
+            if (abortController.signal.aborted) break;
+            sseSend(res, 'token', { text: chunk });
+          }
+          break;
+        }
+
+        // Execute each requested tool safely through RBAC registry
+        const toolResults = [];
+        for (const tc of step.toolCalls) {
+          sseSend(res, 'tool_start', { name: tc.name });
+          const result = await executeAuthorizedTool({
+            name: tc.name,
+            rawArgs: tc.args,
+            user,
+            conversationId: conversation._id,
+          });
+          toolCallLog.push({
+            name: tc.name,
+            status: result.ok ? 'ok' : result.forbidden ? 'denied' : 'error',
+            durationMs: result.durationMs || 0,
+          });
+          sseSend(res, 'tool_end', { name: tc.name, ok: result.ok });
+          toolResults.push({ tool: tc.name, result: result.ok ? result.data : { error: result.error } });
+        }
+
+        workingMessages = [
+          ...workingMessages,
+          { role: 'assistant', content: `Tool calls executed: ${toolResults.map((t) => t.tool).join(', ')}` },
+          { role: 'user', content: `Authorized Live ERP Tool Results (use strictly these facts, never invent missing figures):\n${JSON.stringify(toolResults)}` },
+        ];
+      }
+    } else {
+      // Pure SSE Streaming path (FAST / ADVANCED / RAG)
+      for await (const ev of streamWithRouting({
+        tier: intent.tier,
+        systemPrompt,
+        messages,
+        signal: abortController.signal,
+      })) {
+        if (abortController.signal.aborted) break;
+        if (ev.type === 'meta') {
+          usedProvider = ev.provider;
+          usedModel = ev.model;
+          sseSend(res, 'meta', { conversationId: String(conversation._id), routeTier: intent.tier, provider: usedProvider, model: usedModel });
+        } else if (ev.type === 'text') {
+          const cleanChunk = sanitizeOutput(ev.text);
+          fullText += cleanChunk;
+          sseSend(res, 'token', { text: cleanChunk });
+        } else if (ev.type === 'usage') {
+          totalIn += ev.usage?.inputTokens || 0;
+          totalOut += ev.usage?.outputTokens || 0;
+        }
+      }
+    }
+
+    if (intent.isMachineProcedure && fullText && !/safety reminder/i.test(fullText)) {
+      fullText += MACHINE_SAFETY_FOOTER;
+      sseSend(res, 'token', { text: MACHINE_SAFETY_FOOTER });
+    }
+
+    const latencyMs = Date.now() - started;
+    const confidenceLabel = toolCallLog.some((t) => t.status === 'ok')
+      ? 'live_erp'
+      : ragChunks.length > 0
+        ? 'verified_doc'
+        : 'general_knowledge';
+
+    const estimatedCostUsd = await recordAIUsage({
+      organizationId: user.organizationId,
+      userId: user.id,
+      tier: intent.tier,
+      category: `chat_${intent.tier}`,
+      provider: usedProvider,
+      model: usedModel,
+      inputTokens: totalIn,
+      outputTokens: totalOut,
+      durationMs: latencyMs,
+      status: abortController.signal.aborted ? 'aborted' : 'ok',
+    });
+
+    const citations = ragChunks.map(({ documentId, title, revision, scope, pageNumber, section, excerpt, imageUrls, score }) => ({
+      documentId, title, revision, scope, pageNumber, section, excerpt, imageUrls, score,
+    }));
+
+    const assistantMsg = await Message.create({
+      organizationId: user.organizationId,
+      conversationId: conversation._id,
+      userId: user.id,
+      role: 'assistant',
+      content: fullText || 'No response generated. Please try rephrasing your question.',
+      routeTier: intent.tier,
+      provider: usedProvider,
+      model: usedModel,
+      citations,
+      toolCalls: toolCallLog,
+      confidenceLabel,
+      usage: { inputTokens: totalIn, outputTokens: totalOut, estimatedCostUsd },
+      latencyMs,
+    });
+
+    conversation.messageCount += 2;
+    conversation.lastMessageAt = new Date();
+    await conversation.save();
+
+    sseSend(res, 'done', {
+      conversationId: String(conversation._id),
+      messageId: String(assistantMsg._id),
+      confidenceLabel,
+      toolCalls: toolCallLog,
+      usage: { inputTokens: totalIn, outputTokens: totalOut, estimatedCostUsd },
+      latencyMs,
+    });
+    res.end();
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      sseSend(res, 'error', { message: err?.status < 500 ? err.message : 'Factory Intelligence encountered a temporary error. Please try again.' });
+    }
+    if (!res.writableEnded) res.end();
+  } finally {
+    releaseSlot?.();
+  }
+}
