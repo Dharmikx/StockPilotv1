@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Check,
@@ -14,12 +14,51 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { mountQCGame } from '../qcGame.js';
 
 const BADGE_META = {
   live_erp: { label: 'Live ERP Data', icon: Database, color: '#047857', bg: '#dcfce7' },
   verified_doc: { label: 'Verified Documentation', icon: ShieldCheck, color: '#1d4ed8', bg: '#dbeafe' },
   general_knowledge: { label: 'General Knowledge & Guide', icon: BookOpen, color: '#475569', bg: '#f1f5f9' },
 };
+
+// Mounts the optional "Spot the defect" conveyor inside the loading box only if loading lasts > 1.5s.
+function LoadingMiniBox({ active, statusText, elapsedMs, panelOpen }) {
+  const miniRef = useRef(null);
+
+  useEffect(() => {
+    const el = miniRef.current;
+    if (!active || !panelOpen || !el) return undefined;
+
+    let instance = null;
+    const timer = window.setTimeout(() => {
+      if (miniRef.current) {
+        instance = mountQCGame(miniRef.current);
+      }
+    }, 1500);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (instance) {
+        instance.destroy();
+        instance = null;
+      }
+      if (el) el.innerHTML = '';
+    };
+  }, [active, panelOpen]);
+
+  return (
+    <>
+      <div className="fi-load">
+        <span className="fi-spin" />
+        <span>{statusText || 'Thinking…'}</span>
+        <span className="fi-time">{(elapsedMs / 1000).toFixed(1)}s</span>
+      </div>
+      <div className="fi-track" />
+      <div className="fi-mini" ref={miniRef} />
+    </>
+  );
+}
 
 // Lightweight safe markdown renderer (no dangerouslySetInnerHTML!)
 function renderMarkdown(text = '') {
@@ -92,7 +131,16 @@ function renderInline(str = '') {
   });
 }
 
-export default function ChatMessages({ messages = [], streaming, statusText, elapsedMs = 0, onRegenerate, onNavigate }) {
+export default function ChatMessages({
+  messages = [],
+  streaming,
+  statusText,
+  elapsedMs = 0,
+  onRegenerate,
+  onNavigate,
+  chatUiV2 = false,
+  panelOpen = true,
+}) {
   const [copiedKey, setCopiedKey] = useState('');
   const [openSources, setOpenSources] = useState({});
 
@@ -103,7 +151,7 @@ export default function ChatMessages({ messages = [], streaming, statusText, ela
   }
 
   return (
-    <div style={{ display: 'grid', gap: 12, position: 'relative', zIndex: 2 }}>
+    <div style={chatUiV2 ? { display: 'flex', flexDirection: 'column', gap: 14 } : { display: 'grid', gap: 12, position: 'relative', zIndex: 2 }}>
       {messages.map((m, idx) => {
         const isUser = m.role === 'user';
         const msgKey = String(m._id || idx);
@@ -113,10 +161,10 @@ export default function ChatMessages({ messages = [], streaming, statusText, ela
         const showLiveThinking = !isUser && m.streaming && !m.content;
         const srcExpanded = Boolean(openSources[msgKey]);
 
-        return (
-          <div
-            key={msgKey}
-            style={{
+        const bubbleClass = chatUiV2 ? (isUser ? 'fi-user' : 'fi-bot') : undefined;
+        const bubbleStyle = chatUiV2
+          ? undefined
+          : {
               justifySelf: isUser ? 'end' : 'start',
               maxWidth: isUser ? '86%' : '97%',
               background: isUser ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' : 'rgba(255, 255, 255, 0.94)',
@@ -127,8 +175,10 @@ export default function ChatMessages({ messages = [], streaming, statusText, ela
               fontSize: 13,
               boxShadow: isUser ? '0 6px 16px rgba(37, 99, 235, 0.22)' : '0 4px 14px rgba(15, 23, 42, 0.05)',
               backdropFilter: isUser ? undefined : 'blur(4px)',
-            }}
-          >
+            };
+
+        return (
+          <div key={msgKey} className={bubbleClass} style={bubbleStyle}>
             {badge && (
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700, color: badge.color, background: badge.bg, padding: '2px 8px', borderRadius: 999 }}>
@@ -148,13 +198,22 @@ export default function ChatMessages({ messages = [], streaming, statusText, ela
             )}
 
             {showLiveThinking ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#2563eb', fontWeight: 600, fontSize: 12.5 }}>
-                <span className="fi-pulse-dot" />
-                <span>{statusText || 'Thinking…'}</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontFamily: 'ui-monospace, monospace', fontSize: 11, background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 6px', borderRadius: 999, color: '#1d4ed8' }}>
-                  <Clock size={10} /> {(elapsedMs / 1000).toFixed(1)}s
-                </span>
-              </div>
+              chatUiV2 ? (
+                <LoadingMiniBox
+                  active={Boolean(streaming && m.streaming && !m.content)}
+                  statusText={statusText}
+                  elapsedMs={elapsedMs}
+                  panelOpen={panelOpen}
+                />
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#2563eb', fontWeight: 600, fontSize: 12.5 }}>
+                  <span className="fi-pulse-dot" />
+                  <span>{statusText || 'Thinking…'}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontFamily: 'ui-monospace, monospace', fontSize: 11, background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1px 6px', borderRadius: 999, color: '#1d4ed8' }}>
+                    <Clock size={10} /> {(elapsedMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+              )
             ) : (
               <div>{isUser ? m.content : renderMarkdown(m.content)}</div>
             )}
@@ -249,10 +308,17 @@ export default function ChatMessages({ messages = [], streaming, statusText, ela
 
       {/* Show live streaming status bar when tokens have started or tool runs between updates */}
       {streaming && statusText && messages.some((m) => m.streaming && m.content) && (
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#1d4ed8', fontWeight: 600, padding: '3px 9px', background: 'rgba(239, 246, 255, 0.92)', border: '1px solid #bfdbfe', borderRadius: 999, justifySelf: 'start' }}>
-          <span className="fi-pulse-dot" />
+        <div
+          className={chatUiV2 ? 'fi-load' : undefined}
+          style={
+            chatUiV2
+              ? { fontSize: 12, padding: '2px 4px' }
+              : { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#1d4ed8', fontWeight: 600, padding: '3px 9px', background: 'rgba(239, 246, 255, 0.92)', border: '1px solid #bfdbfe', borderRadius: 999, justifySelf: 'start' }
+          }
+        >
+          <span className={chatUiV2 ? 'fi-spin' : 'fi-pulse-dot'} />
           <span>{statusText}</span>
-          <span style={{ fontFamily: 'ui-monospace, monospace' }}>{(elapsedMs / 1000).toFixed(1)}s</span>
+          <span className={chatUiV2 ? 'fi-time' : undefined} style={chatUiV2 ? undefined : { fontFamily: 'ui-monospace, monospace' }}>{(elapsedMs / 1000).toFixed(1)}s</span>
         </div>
       )}
     </div>
