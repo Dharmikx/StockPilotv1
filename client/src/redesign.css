@@ -767,28 +767,106 @@ input, select, textarea {
   border-color: var(--sp-ink);
 }
 
-/* Dark mode polish across ALL existing ERP screens */
+/* Dark mode polish across ALL existing ERP screens & ALL v2 modules */
+html.dark body {
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+}
+
+html.dark .erp-topbar {
+  background: rgba(8, 13, 24, 0.92);
+  border-bottom-color: var(--sp-line);
+}
+
+/* Cards, panels, modals, dialogs, popovers, v2 containers */
 html.dark .panel,
+html.dark .card,
 html.dark .metric,
 html.dark .dash-card,
 html.dark .hub-card,
 html.dark .cmd-dialog,
-html.dark .notif-popover,
+html.dark .cmd-footer,
+html.dark .notification-panel,
+html.dark .workflow-dialog,
+html.dark .sp-qc-modal,
+html.dark .doc-line-card,
+html.dark .doc-preview-box,
+html.dark .doc-notice-bar,
+html.dark .sp-combo-list,
 html.dark .suite-tabs button,
-html.dark button.small:not(.primary):not(.pill-ai) {
+html.dark .btn:not(.btn-primary),
+html.dark button.small:not(.primary):not(.pill-ai):not(.active-chip),
+html.dark .modal-box,
+html.dark .modal-card,
+html.dark .lp-auth-modal,
+html.dark .lp-security-box {
   background: var(--sp-card);
   color: var(--sp-ink);
   border-color: var(--sp-line);
 }
 
+html.dark .panel:hover,
+html.dark .card:hover {
+  border-color: #334669;
+}
+
+/* Sub-surfaces */
+html.dark .dash-kpi,
+html.dark .dash-highlight-box,
+html.dark .dash-row-btn,
+html.dark .dash-chip,
+html.dark .dash-link-btn,
+html.dark .shortcut-btn,
+html.dark .activity,
+html.dark .doc-preview-frame,
+html.dark .doc-preview-img,
+html.dark .lp-sec-item,
+html.dark .sp-combo-list button:hover,
+html.dark .sp-combo-list button.highlight,
+html.dark .cmd-item.active,
+html.dark .cmd-item:hover,
+html.dark .notification-item.unread,
+html.dark .selected-product-info,
+html.dark .badge,
+html.dark .hub-badge {
+  background: #0d1628;
+  border-color: var(--sp-line);
+  color: var(--sp-ink);
+}
+
+html.dark .dash-card-foot {
+  border-top-color: var(--sp-line);
+}
+
+html.dark .dash-progress-track {
+  background: #1e293b;
+}
+
+/* Headings, labels, body copy */
+html.dark .panel h1,
 html.dark .panel h2,
 html.dark .panel h3,
+html.dark .panel h4,
 html.dark .panel strong,
+html.dark .panel b,
+html.dark .card h1,
+html.dark .card h2,
+html.dark .card h3,
+html.dark .card h4,
+html.dark .card strong,
+html.dark .card b,
 html.dark .metric strong,
-html.dark .tablewrap td,
+html.dark .field-label,
 html.dark label,
 html.dark .suite-header h2,
-html.dark .cmd-item strong {
+html.dark .cmd-item strong,
+html.dark .doc-line-card strong,
+html.dark .notification-item strong,
+html.dark .workflow-dialog h2,
+html.dark .sp-qc-modal h3,
+html.dark .lp-auth-modal h2,
+html.dark .lp-auth-modal h3,
+html.dark .lp-sec-item strong {
   color: var(--sp-ink);
 }
 
@@ -797,53 +875,365 @@ html.dark .metric span,
 html.dark .metric small,
 html.dark .dash-kpi span,
 html.dark .dash-kpi small,
-html.dark .cmd-item small {
+html.dark .cmd-item small,
+html.dark .cmd-footer,
+html.dark .card small,
+html.dark .panel small,
+html.dark .lp-sec-item small,
+html.dark .lp-footer-bottom,
+html.dark footer {
   color: var(--sp-mute);
 }
 
+/* Semantic text colors remain crisp on dark cards */
+html.dark .positive { color: #34d399; }
+html.dark .danger { color: #fb7185; }
+
+/* Inputs, selects, textareas, SearchSelect */
 html.dark input,
 html.dark select,
 html.dark textarea,
+html.dark .input,
 html.dark .cmd-search input {
   background: #0d1526;
   color: var(--sp-ink);
   border-color: var(--sp-line);
 }
 
-html.dark .tablewrap thead th {
-  background: #0d1526;
-  color: var(--sp-mute);
+html.dark input::placeholder,
+html.dark textarea::placeholder,
+html.dark .input::placeholder {
+  color: #64748b;
 }
 
+html.dark option {
+  background: #0d1526;
+  color: var(--sp-ink);
+}
+
+html.dark .sp-combo-create {
+  background: #132240 !important;
+  color: #93c5fd !important;
+  border-top-color: var(--sp-line) !important;
+}
+
+html.dark .sp-combo-create kbd {
+  background: #0d1526;
+  color: #93c5fd;
+  border-color: #2563eb;
+}
+
+/* ALL tables (.tablewrap, .table, and bare tables) */
+html.dark table th,
+html.dark .table th,
+html.dark .tablewrap thead th {
+  background: #0d1628;
+  color: #9fb0cc;
+  border-bottom-color: var(--sp-line);
+}
+
+html.dark table td,
+html.dark .table td,
+html.dark .tablewrap tbody td {
+  color: var(--sp-ink);
+  border-bottom-color: var(--sp-line);
+}
+
+html.dark table tbody tr:hover,
 html.dark .tablewrap tbody tr:hover {
   background: var(--sp-soft);
 }
 
-html.dark .dash-kpi,
-html.dark .dash-highlight-box,
-html.dark .dash-row-btn,
-html.dark .activity {
-  background: #0d1526;
-  border-color: var(--sp-line);
-  color: var(--sp-ink);
+/* Critical / alert table rows (Toolroom, Inventory, Stores v2, Dashboard!) */
+html.dark .tool-row-critical {
+  background: #2f141e !important;
+  color: #ffe4e6 !important;
 }
 
-html.dark .suite-tabs button.active {
-  background: var(--sp-blue);
+html.dark .tool-row-critical:hover {
+  background: #3d1825 !important;
+}
+
+html.dark .tool-row-critical td,
+html.dark .tool-row-critical strong,
+html.dark .tool-row-critical small {
+  color: #ffe4e6 !important;
+}
+
+html.dark .dash-kpi-alert {
+  background: #2f141e;
+  border-color: #7f1d1d;
+}
+
+/* Pills & status badges */
+html.dark .pill {
+  background: var(--sp-soft);
+  color: #93c5fd;
+  border-color: #253a66;
+}
+
+html.dark .pill.pill-ok {
+  background: var(--sp-okb) !important;
+  color: var(--sp-ok) !important;
+  border-color: #135a43;
+}
+
+html.dark .pill.pill-warn {
+  background: var(--sp-warnb) !important;
+  color: var(--sp-warn) !important;
+  border-color: #6b4e16;
+}
+
+html.dark .pill.pill-learned {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
+  border-color: #334155;
+}
+
+html.dark .tag {
+  background: var(--sp-soft);
+  color: #93c5fd;
+  border-color: #253a66;
+}
+
+/* Banners, errors, success, alerts, warning bars */
+html.dark .error,
+html.dark .alert-danger {
+  background: #32131d;
+  color: #fda4af;
+  border-color: #7f1d1d;
+}
+
+html.dark .success-message,
+html.dark .alert-success {
+  background: #0d2e25;
+  color: #6ee7b7;
+  border-color: #065f46;
+}
+
+html.dark .doc-notice-bar.is-warn,
+html.dark .doc-line-card.is-new {
+  background: #2b210b;
+  border-color: #854d0e;
+}
+
+html.dark .doc-notice-bar.is-ok {
+  background: #0d2e25;
+  border-color: #065f46;
+}
+
+html.dark .btn:hover:not(:disabled):not(.btn-primary),
+html.dark .iconbtn:hover,
+html.dark .sp-top-btn:hover {
+  background: #182642;
+  border-color: var(--sp-blue);
   color: #fff;
+}
+
+html.dark .suite-tabs button.active,
+html.dark .active-chip {
+  background: var(--sp-blue) !important;
+  color: #fff !important;
+  border-color: var(--sp-blue) !important;
+}
+
+html.dark .cmd-icon,
+html.dark .hub-icon,
+html.dark .dash-icon-blue { background: #172a4f; color: #93c5fd; }
+html.dark .dash-icon-emerald { background: #0d2e25; color: #34d399; }
+html.dark .dash-icon-indigo { background: #1f2250; color: #a5b4fc; }
+html.dark .dash-icon-amber { background: #33260b; color: #fbbf24; }
+html.dark .dash-icon-rose { background: #3a1521; color: #fb7185; }
+
+html.dark .count {
+  background: #172a4f;
+  color: #93c5fd;
+}
+
+/* Override stubborn inline light backgrounds inside JSX modules (v2 pages, OCR, BOM, Order360) */
+html.dark [style*="background: rgb(255, 255, 255)"],
+html.dark [style*="background:#fff"],
+html.dark [style*="background: #fff"],
+html.dark [style*="background: rgb(248, 250, 252)"],
+html.dark [style*="background:#f8fafc"],
+html.dark [style*="background: #f8fafc"],
+html.dark [style*="background: rgb(243, 246, 252)"],
+html.dark [style*="background:#f3f6fc"],
+html.dark [style*="background: #f3f6fc"],
+html.dark [style*="background: rgb(241, 245, 249)"],
+html.dark [style*="background:#f1f5f9"],
+html.dark [style*="background: #f1f5f9"] {
+  background: #132038 !important;
+  color: var(--sp-ink) !important;
+  border-color: var(--sp-line) !important;
+}
+
+html.dark [style*="background: rgb(254, 242, 242)"],
+html.dark [style*="background:#fef2f2"],
+html.dark [style*="background: #fef2f2"] {
+  background: #32131d !important;
+  color: #fecdd3 !important;
+  border-color: #7f1d1d !important;
+}
+
+html.dark [style*="background: rgb(255, 251, 235)"],
+html.dark [style*="background:#fffbeb"],
+html.dark [style*="background: #fffbeb"] {
+  background: #2f230a !important;
+  color: #fde68a !important;
+  border-color: #854d0e !important;
+}
+
+html.dark [style*="background: rgb(236, 253, 245)"],
+html.dark [style*="background:#ecfdf5"],
+html.dark [style*="background: #ecfdf5"],
+html.dark [style*="background: rgb(240, 253, 244)"],
+html.dark [style*="background:#f0fdf4"],
+html.dark [style*="background: #f0fdf4"] {
+  background: #0d2e25 !important;
+  color: #6ee7b7 !important;
+  border-color: #065f46 !important;
+}
+
+html.dark [style*="background: rgb(239, 246, 255)"],
+html.dark [style*="background:#eff6ff"],
+html.dark [style*="background: #eff6ff"] {
+  background: #142544 !important;
+  color: #93c5fd !important;
+  border-color: #1e40af !important;
+}
+
+html.dark [style*="background: rgb(255, 247, 237)"],
+html.dark [style*="background:#fff7ed"],
+html.dark [style*="background: #fff7ed"] {
+  background: #331e0d !important;
+  color: #fdba74 !important;
+}
+
+html.dark [style*="background: rgb(245, 243, 255)"],
+html.dark [style*="background:#f5f3ff"],
+html.dark [style*="background: #f5f3ff"] {
+  background: #221740 !important;
+  color: #c4b5fd !important;
+}
+
+html.dark [style*="background: rgb(224, 242, 254)"],
+html.dark [style*="background:#e0f2fe"],
+html.dark [style*="background: #e0f2fe"] {
+  background: #0e2a40 !important;
+  color: #7dd3fc !important;
+}
+
+html.dark [style*="color: rgb(15, 23, 42)"],
+html.dark [style*="color: rgb(51, 65, 85)"],
+html.dark [style*="color: rgb(71, 85, 105)"] {
+  color: var(--sp-ink) !important;
+}
+
+html.dark [style*="color: rgb(100, 116, 139)"] {
+  color: var(--sp-mute) !important;
+}
+
+html.dark [style*="color: rgb(146, 64, 14)"] {
+  color: #fde68a !important;
+}
+
+html.dark [style*="color: rgb(153, 27, 27)"] {
+  color: #fca5a5 !important;
+}
+
+html.dark [style*="color: rgb(4, 120, 87)"],
+html.dark [style*="color: rgb(6, 95, 70)"] {
+  color: #6ee7b7 !important;
+}
+
+/* Keep the amber Tool Shadow Board high-contrast in dark mode */
+html.dark .sp-peg,
+html.dark .sp-peg .sp-ch h2,
+html.dark .sp-peg .sp-peg-desc,
+html.dark .sp-peg .sp-peg-desc b {
+  color: #0b1220 !important;
+}
+html.dark .sp-peg .sp-hooks button {
+  background: #fff8e3 !important;
+  color: #0b1220 !important;
+  border-color: #0b1220 !important;
+}
+
+/* Keep Factory Intelligence (.fi-v2) crisp and readable in dark mode */
+html.dark .fi-v2 {
+  --bg: #0d1526;
+  --card: #131f38;
+  --ink: #e9eefb;
+  --mute: #94a3b8;
+  --line: #263552;
+  border: 1px solid #263552;
+}
+html.dark .fi-v2 .fi-bot,
+html.dark .fi-v2 .fi-card,
+html.dark .fi-v2 .fi-chip,
+html.dark .fi-v2 .fi-foot,
+html.dark .fi-v2 .fi-input {
+  background: #131f38;
+  color: #e9eefb;
+  border-color: #263552;
+}
+html.dark .fi-v2 .fi-load,
+html.dark .fi-v2 .fi-time {
+  background: #172a4f;
+  color: #93c5fd;
+}
+html.dark .fi-v2 .fi-load {
+  background: transparent;
+}
+html.dark .fi-v2 .fi-bot strong,
+html.dark .fi-v2 .fi-bot td,
+html.dark .fi-v2 .fi-bot th {
+  color: #e9eefb;
+}
+html.dark .fi-v2 .fi-bot code {
+  background: #0b1220;
+  color: #93c5fd;
+}
+
+/* Keep dark-navy Edit/Delete modal headers & primary buttons sharp */
+html.dark button.primary,
+html.dark .btn-primary {
+  background: var(--sp-blue);
+  color: #ffffff;
   border-color: var(--sp-blue);
 }
 
-html.dark .modal-box,
-html.dark .modal-card {
-  background: var(--sp-card);
-  color: var(--sp-ink);
-  border-color: var(--sp-line);
+/* Ensure Demo read-only banner stays readable in dark mode */
+html.dark .erp-main > .panel[style*="255, 251, 235"],
+html.dark .erp-main > .panel[style*="fffbeb"] {
+  background: #2f230a !important;
+  border-color: #b45309 !important;
+}
+html.dark .erp-main > .panel[style*="fffbeb"] *,
+html.dark .erp-main > .panel[style*="255, 251, 235"] * {
+  color: #fde68a !important;
 }
 
-html.dark .erp-topbar footer,
-html.dark footer {
-  color: var(--sp-mute);
+/* Keep ExportBar buttons dark-friendly */
+html.dark .export-bar button {
+  background: #132038;
+  color: #e9eefb;
+  border-color: #263552;
+}
+html.dark .export-bar button:hover {
+  background: #1e3156;
+  border-color: var(--sp-blue);
+}
+
+/* Dark mode for Recharts tooltip */
+html.dark .recharts-default-tooltip {
+  background: #111a2c !important;
+  border-color: #2a3a5c !important;
+  color: #e9eefb !important;
+}
+html.dark .recharts-cartesian-axis-tick-value {
+  fill: #94a3b8 !important;
 }
 
 @media (max-width: 1100px) {
