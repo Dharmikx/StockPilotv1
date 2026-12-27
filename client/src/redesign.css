@@ -1,0 +1,865 @@
+/* StockPilot Full ERP Redesign — Light & Dark mode tokens, Manrope/Inter typography,
+   collapsible sidebar rail, animated module banners, live Factory Street, tactile
+   paper/peg/ticket/punch-card dashboard, and mobile-first Worker Self-Service Portal.
+   Purely visual layer — zero changes to backend APIs, schemas, or business logic. */
+
+:root {
+  --sp-bg: #f3f5fa;
+  --sp-card: #ffffff;
+  --sp-ink: #0e1526;
+  --sp-mute: #66718a;
+  --sp-line: #e3e8f1;
+  --sp-blue: #2457f5;
+  --sp-soft: #e9efff;
+  --sp-lime: #d4ff24;
+  --sp-side: #0b1220;
+  --sp-ok: #067a57;
+  --sp-okb: #e1f7ee;
+  --sp-warn: #a85b00;
+  --sp-warnb: #fff2d9;
+  --sp-bad: #c81e43;
+  --sp-badb: #ffe7ec;
+  --sp-sh: 0 1px 2px rgba(16, 30, 70, 0.05), 0 10px 28px rgba(16, 30, 70, 0.06);
+}
+
+html.dark {
+  --sp-bg: #080d18;
+  --sp-card: #111a2c;
+  --sp-ink: #e9eefb;
+  --sp-mute: #8e9ab5;
+  --sp-line: #222e47;
+  --sp-blue: #6189ff;
+  --sp-soft: #18264a;
+  --sp-side: #050912;
+  --sp-ok: #35d3a0;
+  --sp-okb: #0d2e25;
+  --sp-warn: #fbbf4d;
+  --sp-warnb: #33260b;
+  --sp-bad: #ff7590;
+  --sp-badb: #3a1521;
+  --sp-sh: none;
+}
+
+body {
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+  font: 13.5px/1.45 Inter, system-ui, -apple-system, sans-serif;
+  transition: background 0.2s, color 0.2s;
+}
+
+h1, h2, h3, .big, .sp-big {
+  font-family: Manrope, Inter, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- Shell & Collapsible Sidebar ---------- */
+.erp-shell {
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+}
+
+.erp-sidebar {
+  width: 252px;
+  flex: 0 0 252px;
+  background: var(--sp-side);
+  border-right: 1px solid #1b2842;
+  transition: width 0.18s ease, flex-basis 0.18s ease, left 0.2s ease;
+}
+
+.erp-brand {
+  padding: 15px 16px;
+  border-bottom: 1px solid #1b2842;
+}
+
+.erp-brand-logo {
+  font-family: Manrope, Inter, sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+  gap: 10px;
+}
+
+.sp-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--sp-lime);
+  color: #0b1220;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.sp-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.sp-brand-text small {
+  font-size: 11px;
+  font-weight: 500;
+  color: #7786a8;
+  font-family: Inter, system-ui, sans-serif;
+}
+
+.erp-side-search {
+  margin: 10px 12px 6px;
+  background: #131d31;
+  border: 1px solid #243250;
+  border-radius: 9px;
+}
+
+.erp-nav-header {
+  color: #66769a;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  padding: 12px 8px 5px;
+}
+
+.erp-nav-header .sp-grp-count {
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: auto;
+  margin-right: 4px;
+}
+
+.erp-nav-item {
+  color: #c2cbe0;
+  border-radius: 9px;
+  padding: 7.5px 9px;
+  font-size: 12.8px;
+}
+
+.erp-nav-item:hover {
+  background: #162139;
+  color: #fff;
+}
+
+.erp-nav-item.active {
+  background: var(--sp-blue);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(36, 87, 245, 0.35);
+}
+
+.erp-side-footer {
+  background: var(--sp-side);
+  border-top: 1px solid #1b2842;
+}
+
+.avatar {
+  border-radius: 9px;
+  background: var(--sp-blue);
+}
+
+/* Collapsed mini rail on desktop */
+@media (min-width: 821px) {
+  .erp-shell.mini .erp-sidebar {
+    width: 66px;
+    flex: 0 0 66px;
+  }
+  .erp-shell.mini .sp-brand-text,
+  .erp-shell.mini .erp-side-search,
+  .erp-shell.mini .erp-nav-header,
+  .erp-shell.mini .erp-nav-item span,
+  .erp-shell.mini .erp-user-meta {
+    display: none;
+  }
+  .erp-shell.mini .erp-brand {
+    justify-content: center;
+    padding: 14px 8px;
+  }
+  .erp-shell.mini .erp-nav-item {
+    justify-content: center;
+    padding: 10px;
+  }
+  .erp-shell.mini .erp-side-footer {
+    flex-direction: column;
+    padding: 10px 6px;
+    gap: 8px;
+  }
+}
+
+/* ---------- Sticky Topbar ---------- */
+.erp-main {
+  padding: 0 24px 90px;
+  max-width: none;
+  background: var(--sp-bg);
+}
+
+.erp-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--sp-bg);
+  padding: 12px 0;
+  margin-bottom: 8px;
+  gap: 10px;
+  border-bottom: 1px solid transparent;
+}
+
+.erp-topbar h1 {
+  font-size: 20px;
+  color: var(--sp-ink);
+}
+
+.eyebrow {
+  color: var(--sp-blue);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+}
+
+.erp-cmd-trigger {
+  background: var(--sp-card);
+  border: 1px solid var(--sp-line);
+  color: var(--sp-mute);
+  border-radius: 10px;
+  padding: 8px 12px;
+  box-shadow: none;
+}
+
+.erp-cmd-trigger:hover {
+  border-color: var(--sp-blue);
+  color: var(--sp-ink);
+}
+
+.erp-cmd-trigger kbd {
+  background: var(--sp-bg);
+  border: 1px solid var(--sp-line);
+  color: var(--sp-mute);
+}
+
+.sp-top-btn, .iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  border: 1px solid var(--sp-line);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-weight: 600;
+  font-size: 12.5px;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.sp-top-btn:hover, .iconbtn:hover {
+  border-color: var(--sp-blue);
+}
+
+.tag {
+  background: var(--sp-soft);
+  color: var(--sp-blue);
+  border: 1px solid var(--sp-line);
+}
+
+/* ---------- Animated Hand-Drawn Module Banner ---------- */
+.sp-banner {
+  display: flex;
+  background: #0b1220;
+  border-radius: 18px;
+  color: #fff;
+  margin: 4px 0 16px;
+  overflow: hidden;
+  min-height: 146px;
+  border-bottom: 3px solid #FF9F1C;
+  box-shadow: var(--sp-sh);
+}
+
+.sp-banner > div:first-child {
+  padding: 18px 22px;
+  flex: 1;
+  min-width: 220px;
+  align-self: center;
+}
+
+.sp-banner .sp-crumb {
+  font-size: 11px;
+  font-weight: 800;
+  color: #35D6F5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sp-banner h2 {
+  font-size: 24px;
+  margin: 4px 0 4px;
+  color: #fff;
+}
+
+.sp-banner p {
+  color: #B9C2F0;
+  margin: 0;
+  font-size: 13px;
+  max-width: 560px;
+}
+
+.sp-banner > svg {
+  width: 44%;
+  max-width: 430px;
+  height: 146px;
+  flex: none;
+  align-self: flex-end;
+}
+
+/* SVG animations */
+svg .sp-spin { transform-box: fill-box; transform-origin: center; animation: spSpin 9s linear infinite; }
+@keyframes spSpin { to { transform: rotate(360deg); } }
+svg .sp-bob { animation: spBob 2.6s ease-in-out infinite; }
+@keyframes spBob { 50% { transform: translateY(-3px); } }
+svg .sp-smoke { animation: spSmoke 3.4s ease-out infinite; }
+@keyframes spSmoke { from { opacity: 0; transform: translateY(8px); } 30% { opacity: 1; } to { opacity: 0; transform: translateY(-10px); } }
+svg .sp-sweep { animation: spSweep 2.4s ease-in-out infinite alternate; }
+@keyframes spSweep { from { transform: translateY(-24px); } to { transform: translateY(24px); } }
+svg .sp-hand { transform-origin: 50px 52px; animation: spSpin 12s linear infinite; }
+svg .sp-belt { animation: spBelt 1s linear infinite; }
+@keyframes spBelt { to { stroke-dashoffset: -19; } }
+svg .sp-cloud { animation: spCloud 14s ease-in-out infinite alternate; }
+@keyframes spCloud { to { transform: translateX(70px); } }
+
+/* ---------- Live Factory Street Dashboard ---------- */
+.sp-street {
+  overflow-x: auto;
+  border-radius: 18px;
+  box-shadow: var(--sp-sh);
+  border: 1px solid var(--sp-line);
+  background: #070c18;
+}
+
+.sp-street svg {
+  display: block;
+  width: 100%;
+  min-width: 820px;
+}
+
+.sp-zone[data-zone] {
+  cursor: pointer;
+}
+
+.sp-zone[data-zone]:hover {
+  filter: brightness(1.22);
+}
+
+.sp-dash-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 6px 0 14px;
+}
+
+.sp-dash-head h2 {
+  font-size: 24px;
+  margin: 2px 0;
+  color: var(--sp-ink);
+}
+
+.sp-dash-head p {
+  margin: 0;
+  color: var(--sp-mute);
+}
+
+.sp-g2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.sp-stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.sp-paper, .sp-peg {
+  background: var(--sp-card);
+  border: 1.5px solid var(--sp-ink);
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 5px 5px 0 rgba(11, 18, 32, 0.14);
+  min-width: 0;
+  color: var(--sp-ink);
+}
+
+html.dark .sp-paper {
+  border-color: #334155;
+  box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.4);
+}
+
+.sp-paper h2, .sp-paper h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.sp-ch {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.sp-stamp {
+  font: 800 10.5px ui-monospace, SFMono-Regular, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  padding: 2px 8px;
+  transform: rotate(-2deg);
+  color: var(--sp-blue);
+  display: inline-block;
+}
+
+.sp-route {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  border-top: 1.5px solid var(--sp-ink);
+  margin-top: 8px;
+}
+
+html.dark .sp-route {
+  border-top-color: #334155;
+}
+
+.sp-route button {
+  border: 0;
+  background: none;
+  border-right: 1px dashed var(--sp-line);
+  padding: 10px;
+  text-align: left;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  color: var(--sp-ink);
+}
+
+.sp-route button:last-child { border-right: 0; }
+.sp-route button:hover { background: var(--sp-soft); }
+.sp-route i {
+  font: 800 12px Manrope, sans-serif;
+  font-style: normal;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #FF9F1C;
+  color: #0b1220;
+  display: grid;
+  place-items: center;
+}
+.sp-route span { font-size: 12px; min-height: 36px; color: var(--sp-ink); }
+.sp-route b { font: 800 26px Manrope, sans-serif; color: var(--sp-ink); }
+.sp-route small { color: var(--sp-mute); font-size: 11px; }
+
+.sp-ticket {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  border: 1.5px solid var(--sp-ink);
+  border-radius: 8px;
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  padding: 0;
+  box-shadow: 5px 5px 0 rgba(11, 18, 32, 0.14);
+}
+
+html.dark .sp-ticket {
+  border-color: #334155;
+  box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.4);
+}
+
+.sp-ticket:hover { border-color: var(--sp-blue); }
+.sp-ticket > span { display: grid; gap: 5px; padding: 12px 14px; flex: 1; min-width: 0; }
+.sp-ticket small { color: var(--sp-mute); font-size: 11.5px; }
+.sp-ticket strong {
+  font: 800 16px Manrope, sans-serif;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  padding: 0 14px;
+  border-left: 2px dashed var(--sp-line);
+  white-space: nowrap;
+}
+
+.sp-meter {
+  height: 7px;
+  border-radius: 9px;
+  background: var(--sp-line);
+  overflow: hidden;
+  display: block;
+}
+
+.sp-meter i {
+  display: block;
+  height: 100%;
+  background: #FF9F1C;
+  border-radius: 9px;
+}
+
+/* Tool Shadow Pegboard */
+.sp-peg {
+  background-color: #c9a227;
+  background-image: radial-gradient(rgba(11, 18, 32, 0.34) 2.2px, transparent 2.4px);
+  background-size: 22px 22px;
+  color: #0b1220;
+  border-color: #0b1220;
+}
+
+.sp-peg .sp-ch h2, .sp-peg .sp-peg-desc {
+  background: #c9a227;
+  padding: 2px 7px;
+  border-radius: 4px;
+  display: inline-block;
+  color: #0b1220;
+}
+
+.sp-peg .sp-stamp {
+  background: #0b1220;
+  color: #ff6b81;
+}
+
+.sp-hooks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sp-hooks button {
+  background: #fff8e3;
+  border: 1.5px solid #0b1220;
+  border-radius: 6px;
+  padding: 9px 5px;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0b1220;
+  text-align: center;
+}
+
+.sp-hooks button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
+}
+
+.sp-hooks svg { width: 38px; height: 42px; }
+.sp-hooks path { fill: rgba(11, 18, 32, 0.08); stroke: #c81e43; stroke-width: 4; stroke-dasharray: 7 6; }
+
+/* Punch Cards */
+.sp-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 9px;
+  margin-top: 8px;
+}
+
+.sp-punch {
+  border: 1.5px solid var(--sp-line);
+  border-radius: 6px;
+  padding: 16px 9px 9px;
+  position: relative;
+  background: var(--sp-card);
+}
+
+.sp-punch::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 22px;
+  height: 5px;
+  margin-left: -11px;
+  border-radius: 5px;
+  background: var(--sp-line);
+}
+
+.sp-punch b { display: block; font-size: 12px; color: var(--sp-ink); }
+.sp-punch small { color: var(--sp-mute); font-size: 11px; }
+.sp-punch.in { border-color: var(--sp-ok); background: var(--sp-okb); }
+.sp-punch.out { border-color: var(--sp-bad); background: var(--sp-badb); }
+
+/* Passbook Leader Lines */
+.sp-leader {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--sp-ink);
+}
+
+.sp-leader i {
+  flex: 1;
+  border-bottom: 2px dotted var(--sp-line);
+}
+
+/* ---------- Worker Self-Service Portal (.wkr) ---------- */
+.wkr {
+  max-width: 680px;
+  margin: 0 auto;
+  display: grid;
+  gap: 14px;
+}
+
+.wkhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  background: #0b1220;
+  color: #fff;
+  border-radius: 18px;
+  padding: 18px 22px;
+  border-bottom: 3px solid #FF9F1C;
+  box-shadow: var(--sp-sh);
+}
+
+.wkhead h2 { margin: 0 0 4px; font-size: 24px; color: #fff; }
+.wkhead p { color: #B9C2F0; margin: 0; font-size: 13px; }
+
+.wktabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.wktabs button {
+  border: 1.5px solid var(--sp-ink);
+  border-radius: 8px;
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  padding: 11px 10px;
+  font-weight: 800;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+html.dark .wktabs button { border-color: #334155; }
+
+.wktabs button.on {
+  background: #FF9F1C;
+  color: #0b1220;
+  border-color: #0b1220;
+  box-shadow: 4px 4px 0 rgba(11, 18, 32, 0.28);
+}
+
+.clockwrap {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.clockwrap svg { width: 170px; height: 170px; }
+
+.sp-net {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 2px solid var(--sp-ink);
+  padding-top: 12px;
+  margin-top: 10px;
+}
+
+html.dark .sp-net { border-top-color: #475569; }
+.sp-net b { font: 800 28px Manrope, sans-serif; color: var(--sp-ok); }
+
+.sp-tokens {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.sp-tokens div {
+  aspect-ratio: 1;
+  max-height: 110px;
+  width: 100%;
+  justify-self: center;
+  border-radius: 50%;
+  border: 2px solid var(--sp-ink);
+  background: var(--sp-card);
+  display: grid;
+  place-content: center;
+  text-align: center;
+  box-shadow: 3px 3px 0 rgba(11, 18, 32, 0.12);
+}
+
+html.dark .sp-tokens div { border-color: #475569; }
+.sp-tokens b { font: 800 24px Manrope, sans-serif; color: var(--sp-ink); line-height: 1.05; }
+.sp-tokens small { font-size: 10.5px; color: var(--sp-mute); font-weight: 700; }
+
+/* ---------- Global Harmonization Across ALL Existing Modules ---------- */
+.panel, .metric, .dash-card, .hub-card {
+  background: var(--sp-card);
+  border: 1px solid var(--sp-line);
+  border-radius: 16px;
+  box-shadow: var(--sp-sh);
+  color: var(--sp-ink);
+}
+
+.metric strong, .dash-kpi strong {
+  font-family: Manrope, Inter, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+button.primary {
+  background: var(--sp-blue);
+  border-color: var(--sp-blue);
+  border-radius: 10px;
+  color: #fff;
+}
+
+button.small {
+  border-radius: 9px;
+}
+
+input, select, textarea {
+  border-radius: 10px;
+}
+
+.tablewrap table {
+  border-collapse: collapse;
+}
+
+.tablewrap thead th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sp-mute);
+  border-bottom: 1px solid var(--sp-line);
+}
+
+.tablewrap tbody td {
+  border-bottom: 1px solid var(--sp-line);
+}
+
+.tablewrap tbody tr:hover {
+  background: var(--sp-soft);
+}
+
+.pill {
+  background: var(--sp-soft);
+  color: var(--sp-blue);
+}
+
+.pill.pill-ok { background: var(--sp-okb); color: var(--sp-ok); }
+.pill.pill-danger { background: var(--sp-badb); color: var(--sp-bad); }
+
+.suite-tabs button {
+  border-radius: 10px;
+}
+
+.suite-tabs button.active {
+  background: var(--sp-ink);
+  color: var(--sp-card);
+  border-color: var(--sp-ink);
+}
+
+/* Dark mode polish across ALL existing ERP screens */
+html.dark .panel,
+html.dark .metric,
+html.dark .dash-card,
+html.dark .hub-card,
+html.dark .cmd-dialog,
+html.dark .notif-popover,
+html.dark .suite-tabs button,
+html.dark button.small:not(.primary):not(.pill-ai) {
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  border-color: var(--sp-line);
+}
+
+html.dark .panel h2,
+html.dark .panel h3,
+html.dark .panel strong,
+html.dark .metric strong,
+html.dark .tablewrap td,
+html.dark label,
+html.dark .suite-header h2,
+html.dark .cmd-item strong {
+  color: var(--sp-ink);
+}
+
+html.dark .muted,
+html.dark .metric span,
+html.dark .metric small,
+html.dark .dash-kpi span,
+html.dark .dash-kpi small,
+html.dark .cmd-item small {
+  color: var(--sp-mute);
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea,
+html.dark .cmd-search input {
+  background: #0d1526;
+  color: var(--sp-ink);
+  border-color: var(--sp-line);
+}
+
+html.dark .tablewrap thead th {
+  background: #0d1526;
+  color: var(--sp-mute);
+}
+
+html.dark .tablewrap tbody tr:hover {
+  background: var(--sp-soft);
+}
+
+html.dark .dash-kpi,
+html.dark .dash-highlight-box,
+html.dark .dash-row-btn,
+html.dark .activity {
+  background: #0d1526;
+  border-color: var(--sp-line);
+  color: var(--sp-ink);
+}
+
+html.dark .suite-tabs button.active {
+  background: var(--sp-blue);
+  color: #fff;
+  border-color: var(--sp-blue);
+}
+
+html.dark .modal-box,
+html.dark .modal-card {
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  border-color: var(--sp-line);
+}
+
+html.dark .erp-topbar footer,
+html.dark footer {
+  color: var(--sp-mute);
+}
+
+@media (max-width: 1100px) {
+  .sp-g2 { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 820px) {
+  .erp-main { padding: 0 12px 100px; }
+  .sp-banner { flex-direction: column; }
+  .sp-banner > svg { width: 100%; height: 112px; }
+  .sp-tokens { grid-template-columns: repeat(2, 1fr); }
+  .wkhead { flex-direction: column; text-align: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  svg .sp-spin, svg .sp-bob, svg .sp-smoke, svg .sp-sweep, svg .sp-hand, svg .sp-belt, svg .sp-cloud {
+    animation: none !important;
+  }
+}

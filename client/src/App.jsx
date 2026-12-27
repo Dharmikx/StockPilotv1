@@ -15,9 +15,13 @@ import {
   Pencil,
   Trash2,
   Snowflake,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import StockPilotMark from './components/intro/StockPilotMark.tsx';
+import { ModuleBanner, StockPilotLimeMark } from './components/RedesignArt.jsx';
 import './style.css';
+import './redesign.css';
 import { apiRequest as request } from './lib/api.js';
 import { DOMAIN_GROUPS, FEATURE_META, MODULES, ROLE_LABELS, isModuleVisible } from './config/navigation.js';
 import { getCategoryMap, getCategoryLabel, getStockUnits } from './lib/catalogOptions.js';
@@ -158,6 +162,25 @@ export default function App() {
       return true;
     }
   });
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem('sp_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [sideMini, setSideMini] = useState(() => {
+    try {
+      return localStorage.getItem('sp_side_mini') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try { localStorage.setItem('sp_theme', darkMode ? 'dark' : 'light'); } catch {}
+  }, [darkMode]);
 
   const activeRequest = isDemo && demoReq ? demoReq : request;
 
@@ -553,6 +576,15 @@ export default function App() {
               <span className="tag">Worker / Operator</span>
               <button
                 type="button"
+                className="iconbtn"
+                title={darkMode ? 'Light mode' : 'Dark mode'}
+                aria-label="Toggle dark mode"
+                onClick={() => setDarkMode((v) => !v)}
+              >
+                {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+              <button
+                type="button"
                 className="small"
                 onClick={async () => {
                   try { await request('/auth/logout', 'POST'); } catch {}
@@ -689,10 +721,16 @@ export default function App() {
   );
 
   return (
-    <div className="erp-shell">
+    <div className={`erp-shell ${sideMini ? 'mini' : ''}`}>
       <aside className={`erp-sidebar ${mobileMenu ? 'open' : ''}`}>
         <div className="erp-brand">
-          <div className="erp-brand-logo"><StockPilotMark size={22} strokeWidth={7} /> <span>StockPilot ERP</span></div>
+          <div className="erp-brand-logo">
+            <span className="sp-brand-mark"><StockPilotLimeMark size={19} /></span>
+            <span className="sp-brand-text">
+              <span>StockPilot</span>
+              <small>{visibleModules.length} modules</small>
+            </span>
+          </div>
           <button type="button" className="erp-mobile-close" onClick={() => setMobileMenu(false)}><X size={18} /></button>
         </div>
 
@@ -724,6 +762,7 @@ export default function App() {
                   onClick={() => setCollapsed((p) => ({ ...p, [grp.id]: !p[grp.id] }))}
                 >
                   <span>{grp.label}</span>
+                  <span className="sp-grp-count">{grpMods.length}</span>
                   {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                 </button>
                 {!isCollapsed &&
@@ -779,18 +818,30 @@ export default function App() {
       <main className="erp-main">
         <header className="erp-topbar">
           <div className="erp-top-left">
-            <button type="button" className="hamburger" onClick={() => setMobileMenu(true)} aria-label="Open menu">
-              <Menu size={18} />
+            <button
+              type="button"
+              className="sp-top-btn"
+              onClick={() => {
+                if (window.innerWidth <= 820) {
+                  setMobileMenu((v) => !v);
+                } else {
+                  setSideMini((v) => {
+                    const next = !v;
+                    try { localStorage.setItem('sp_side_mini', next ? '1' : '0'); } catch {}
+                    return next;
+                  });
+                }
+              }}
+              aria-label="Toggle menu"
+              title="Toggle sidebar"
+            >
+              <Menu size={17} />
             </button>
-            <div>
-              <div className="eyebrow">{currentMod ? currentMod.group.toUpperCase() : 'MANUFACTURING ERP'}</div>
-              <h1>{currentMod?.label || page}</h1>
-            </div>
           </div>
 
           <button type="button" className="erp-cmd-trigger" onClick={() => setCmdOpen(true)}>
             <Search size={15} />
-            <span>Search any module, Tally voucher, GST, Payroll, Gate Pass…</span>
+            <span>Search any module…</span>
             <kbd>Ctrl K</kbd>
           </button>
 
@@ -799,13 +850,22 @@ export default function App() {
               <button
                 type="button"
                 className="small pill-ai"
-                style={{ borderRadius: 8, padding: '7px 12px', fontWeight: 600 }}
+                style={{ borderRadius: 10, padding: '7px 12px', fontWeight: 600 }}
                 onClick={() => openModule({ page: 'AI PDF Import' })}
               >
                 Import Bill / PDF
               </button>
             )}
             <span className="tag">{user.role.replaceAll('_', ' ')}</span>
+            <button
+              type="button"
+              className="iconbtn"
+              title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label="Toggle dark mode"
+              onClick={() => setDarkMode((v) => !v)}
+            >
+              {darkMode ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
             <button
               type="button"
               className="iconbtn"
@@ -922,6 +982,15 @@ export default function App() {
         )}
 
         {error && <div className="error banner" onClick={() => setError('')}>{error} <span>×</span></div>}
+
+        {page !== 'Dashboard' && (
+          <ModuleBanner
+            moduleId={currentMod?.id || page}
+            groupLabel={currentMod?.group || 'StockPilot ERP'}
+            title={currentMod?.label || page}
+            desc={currentMod?.desc || ''}
+          />
+        )}
 
         <Suspense fallback={<section className="panel"><div className="skeleton" style={{ height: 280 }} /></section>}>
         {page === 'Demo Guide' && isDemo && (
