@@ -579,6 +579,25 @@ router.delete('/dispatches/:id', permit(...storeRoles), asyncRoute(async (req, r
   const doc = await owned(Dispatch, req.params.id, org(req));
   if (doc.voucherId) bad('This Dispatch is linked to a posted Sales Bill. Delete/cancel the bill first.', 409);
   await Dispatch.deleteOne({ _id: doc._id, organizationId: org(req) });
+  // If parent Sales Order or Batch was auto-closed on full delivery, reopen it when dispatch is deleted.
+  if (doc.orderId) {
+    const order = await SalesOrder.findOne({ _id: doc.orderId, organizationId: org(req) });
+    if (order && order.status === 'completed') {
+      const siblingBatches = await ProductionBatch.find({ organizationId: org(req), orderId: order._id, orderType: 'sales' }).select('_id').lean();
+      const sentAgg = await Dispatch.aggregate([
+        { $match: { organizationId: org(req), status: { $ne: 'cancelled' }, $or: [{ orderId: order._id }, { batchId: { $in: siblingBatches.map((b) => b._id) } }] } },
+        { $group: { _id: null, total: { $sum: '$quantity' } } },
+      ]);
+      if (Number(sentAgg[0]?.total || 0) < Number(order.quantity || 0)) {
+        order.status = 'in_production';
+        await order.save();
+        await ManufacturingWorkOrder.updateMany({ organizationId: org(req), orderId: order._id, orderType: 'sales', status: 'completed' }, { $set: { status: 'running' } });
+      }
+    }
+  }
+  if (doc.batchId) {
+    await ProductionBatch.updateOne({ _id: doc.batchId, organizationId: org(req), status: 'dispatched' }, { $set: { status: 'approved' } });
+  }
   audit(req, 'delete', 'Dispatch', doc._id, doc.toObject(), null);
   res.json({ ok: true });
 }));

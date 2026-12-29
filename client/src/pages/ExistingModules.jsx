@@ -18,6 +18,29 @@ const resolveProd = (map, id, name, sku) => {
 
 const money = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n || 0);
 const date = (s) => (s ? new Date(s).toLocaleString() : '—');
+// Closed orders (status completed/closed/cancelled OR fully delivered) stay visible in their own module
+// tables, but are hidden from dropdowns/suggestions everywhere else and from the dashboard.
+const isOrderClosed = (o) => {
+  if (!o) return true;
+  if (['completed', 'closed', 'cancelled'].includes(String(o.status || '').toLowerCase())) return true;
+  if (o.isClosed === true) return true;
+  if (o.remainingQuantity !== undefined && Number(o.remainingQuantity) <= 0) return true;
+  return false;
+};
+const buildClosedOrderSet = (data) => {
+  const closed = new Set();
+  for (const list of [
+    data?.['salesorders/fulfillment']?.items || [],
+    data?.salesorders?.items || [],
+    data?.['jobworkorders/fulfillment']?.items || [],
+    data?.jobworkorders?.items || [],
+  ]) {
+    for (const o of list) if (isOrderClosed(o)) closed.add(String(o._id));
+  }
+  return closed;
+};
+const isBatchClosed = (b, closedSet) =>
+  !b || ['dispatched', 'rejected'].includes(String(b.status || '').toLowerCase()) || closedSet.has(String(b.orderId || ''));
 export const itemCategories = {
   unclassified: 'Unclassified / legacy',
   customer_owned: 'Customer-supplied material / component',
@@ -111,15 +134,21 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
   const [newOpen, setNewOpen] = useState(false);
   const cfg = manufacturingConfig[page];
   const items = page === 'Sales Orders' ? data['salesorders/fulfillment']?.items || data[cfg.endpoint]?.items || [] : data[cfg.endpoint]?.items || [];
+  const closedOrderSet = useMemo(() => buildClosedOrderSet(data), [data]);
+  const rawSales = data['salesorders/fulfillment']?.items || data.salesorders?.items || [];
+  const rawJobs = data['jobworkorders/fulfillment']?.items || data.jobworkorders?.items || [];
   const lists = {
     supplier: data.suppliers?.items || [],
     product: data.products?.items || [],
     customer: data.customers?.items || [],
     machine: data.machines?.items || [],
     operator: data.operators?.items || [],
-    salesorder: data.salesorders?.items || [],
-    allorders: [...(data.salesorders?.items || []), ...(data.jobworkorders?.items || [])],
+    salesorder: rawSales,
+    openSalesOrders: rawSales.filter((o) => !isOrderClosed(o)),
+    allorders: [...rawSales, ...rawJobs],
+    openOrders: [...rawSales, ...rawJobs].filter((o) => !isOrderClosed(o)),
     batch: data.productionbatches?.items || [],
+    openBatches: (data.productionbatches?.items || []).filter((b) => !isBatchClosed(b, closedOrderSet)),
     routing: data.processroutings?.items || [],
     setupstep: (data.processroutings?.items || []).flatMap((r) => r.steps.map((step) => ({ ...step, routingRevision: r.revision }))),
     drawing: data.drawings?.items || [],
@@ -292,9 +321,9 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                 }}
               >
                 <option value="">Select Sales Order (auto-fills product &amp; qty)</option>
-                {lists.salesorder.map((o) => (
+                {lists.openSalesOrders.map((o) => (
                   <option key={o._id} value={o._id}>
-                    {o.orderNumber} · {o.productName || resolveProd(prodMap, o.productId)} · Qty {o.quantity}
+                    {o.orderNumber} · {o.productName || resolveProd(prodMap, o.productId)} · Qty {o.remainingQuantity ?? o.quantity}
                   </option>
                 ))}
               </SearchSelect>
@@ -303,7 +332,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
               Production Batch (optional — enforces final QC gate)
               <SearchSelect request={request} lookup={false} name="batchId">
                 <option value="">Direct from Sales Order (no batch)</option>
-                {lists.batch
+                {lists.openBatches
                   .filter((b) => !dispatchOrderId || String(b.orderId) === String(dispatchOrderId))
                   .map((b) => (
                     <option key={b._id} value={b._id}>
@@ -369,7 +398,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                   ) : kind === 'linkedorder' ? (
                     <SearchSelect request={request} name={key}>
                       <option value="">N/A — no order</option>
-                      {lists.allorders.map((x) => <option key={x._id} value={x._id}>{x.orderNumber} ({x.orderedQuantity !== undefined ? 'jobwork' : 'sales'})</option>)}
+                      {lists.openOrders.map((x) => <option key={x._id} value={x._id}>{x.orderNumber} ({x.orderedQuantity !== undefined ? 'jobwork' : 'sales'})</option>)}
                     </SearchSelect>
                   ) : kind === 'shift' ? (
                     <SearchSelect request={request} name={key} required>
@@ -391,7 +420,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                       }
                     >
                       <option value="">Select {title.toLowerCase()}</option>
-                      {(kind === 'setupstep' ? productSetupSteps : lists[kind]).map((x) => <option key={x._id} value={x._id}>{names[kind](x)}</option>)}
+                      {(kind === 'setupstep' ? productSetupSteps : kind === 'batch' ? lists.openBatches : kind === 'allorders' ? lists.openOrders : lists[kind]).map((x) => <option key={x._id} value={x._id}>{names[kind](x)}</option>)}
                     </SearchSelect>
                   ) : kind === 'inspectionType' ? (
                     <SearchSelect request={request} name={key} required>
@@ -649,6 +678,7 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
 
 export function JobWorkPage({ page, data, user, busy, submit, request, setError, company = null }) {
   const jobs = data['jobworkorders/fulfillment']?.items || data.jobworkorders?.items || [];
+  const openJobs = jobs.filter((j) => !isOrderClosed(j));
   const movements = data.jobworkmovements?.items || [];
   const customers = data.customers?.items || [];
   const products = data.products?.items || [];
@@ -706,7 +736,7 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
               </>
             ) : (
               <>
-                <label>Job work order<SearchSelect request={request} required name="jobWorkOrderId"><option value="">Select order</option>{jobs.map((x) => <option key={x._id} value={x._id}>{x.orderNumber} · {x.orderedQuantity} pcs</option>)}</SearchSelect></label>
+                <label>Job work order<SearchSelect request={request} required name="jobWorkOrderId"><option value="">Select order</option>{openJobs.map((x) => <option key={x._id} value={x._id}>{x.orderNumber} · {x.remainingQuantity ?? x.orderedQuantity} pcs</option>)}</SearchSelect></label>
                 <label>{page === 'Material Inwards' ? 'Customer delivery challan' : 'Return delivery challan'}<input name="documentNumber" required /></label>
                 <label>Quantity<input type="number" min="1" required name="quantity" /></label>
                 <label>Notes<input name="notes" placeholder="Material condition, vehicle, packaging" /></label>
@@ -863,7 +893,9 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
 }
 
 export function SerialInspectionPage({ data, user, busy, submit, request, company = null }) {
+  const closedOrderSet = useMemo(() => buildClosedOrderSet(data), [data]);
   const batches = data.productionbatches?.items || [];
+  const openBatches = batches.filter((b) => !isBatchClosed(b, closedOrderSet));
   const templates = data.qctemplates?.items || [];
   const routings = data.processroutings?.items || [];
   const [templateId, setTemplateId] = useState('');
@@ -926,7 +958,7 @@ export function SerialInspectionPage({ data, user, busy, submit, request, compan
         >
         <form className="sp-drawer-form" onSubmit={save}>
           <div className="form-grid">
-            <label>Production batch<SearchSelect request={request} required value={batchId} onChange={(e) => { setBatchId(e.target.value); setTemplateId(''); setSetupStepId(''); }}><option value="">Select batch</option>{batches.map((b) => <option key={b._id} value={b._id}>{b.batchNumber}</option>)}</SearchSelect></label>
+            <label>Production batch<SearchSelect request={request} required value={batchId} onChange={(e) => { setBatchId(e.target.value); setTemplateId(''); setSetupStepId(''); }}><option value="">Select batch</option>{openBatches.map((b) => <option key={b._id} value={b._id}>{b.batchNumber}</option>)}</SearchSelect></label>
             <label>Inspection stage<SearchSelect request={request} value={type} onChange={(e) => { setType(e.target.value); setTemplateId(''); setSetupStepId(''); }}><option value="incoming">Incoming</option><option value="in_process">In-process</option><option value="final">Final</option></SearchSelect></label>
             <label>Report number<input required value={report} onChange={(e) => setReport(e.target.value)} /></label>
             <label>Shift<SearchSelect request={request} value={shift} onChange={(e) => setShift(e.target.value)}><option>Day</option><option>Night</option><option>A</option><option>B</option><option>C</option></SearchSelect></label>
@@ -1105,7 +1137,8 @@ export function ProductMasterPage({ data, user, busy, submit, request }) {
 }
 
 export function SetupOperationsPage({ data, user, busy, submit, request }) {
-  const batches = (data.productionbatches?.items || []).filter((b) => b.routingId), routings = data.processroutings?.items || [];
+  const closedOrderSet = useMemo(() => buildClosedOrderSet(data), [data]);
+  const batches = (data.productionbatches?.items || []).filter((b) => b.routingId && !isBatchClosed(b, closedOrderSet)), routings = data.processroutings?.items || [];
   const [batchId, setBatchId] = useState(''), [summary, setSummary] = useState(null), [quantity, setQuantity] = useState({});
   const readiness = (data['dispatch-readiness']?.items || []).find((x) => x.batchId === batchId);
   const batch = batches.find((b) => b._id === batchId), routing = routings.find((r) => r._id === batch?.routingId);
@@ -1332,11 +1365,17 @@ export function PlanningPage({ page, data, user, submit, request, busy, setError
       </section>
     );
   }
+  const closedOrderSet = useMemo(() => buildClosedOrderSet(data), [data]);
   const requisitions = (data.materialrequisitions?.items || []).filter((r) => ['pending', 'partial', 'awaiting_procurement'].includes(r.status) && Number(r.issuedQuantity || 0) < Number(r.quantity));
-  const orders = [...(data.salesorders?.items || []).map((x) => ({ ...x, orderType: 'sales' })), ...(data.jobworkorders?.items || []).map((x) => ({ ...x, orderType: 'jobwork' }))];
+  const rawSo = data['salesorders/fulfillment']?.items || data.salesorders?.items || [];
+  const rawJw = data['jobworkorders/fulfillment']?.items || data.jobworkorders?.items || [];
+  const orders = [...rawSo.map((x) => ({ ...x, orderType: 'sales' })), ...rawJw.map((x) => ({ ...x, orderType: 'jobwork' }))];
+  const openOrders = orders.filter((o) => !isOrderClosed(o));
+  const openJobOrders = rawJw.filter((j) => !isOrderClosed(j));
+  const openBatches = (data.productionbatches?.items || []).filter((b) => !isBatchClosed(b, closedOrderSet));
   const endpoints = { 'Material Requisitions': 'materialrequisitions', 'Material Indents': 'materialindents', 'Material Issues': 'materialissues', 'Manufacturing BOM': 'manufacturingboms', 'Work Orders': 'manufacturingworkorders', 'Job Work Scrap': 'jobworkscrap' };
   const endpoint = endpoints[page], rows = data[endpoint]?.items || [];
-  const filteredWoOrders = orders.filter((o) => o.orderType === woOrderType);
+  const filteredWoOrders = openOrders.filter((o) => o.orderType === woOrderType);
   const selectedWoOrder = orders.find((o) => String(o._id) === String(woOrderId));
   const onSelectWoOrder = (orderId) => {
     setWoOrderId(orderId);
@@ -1496,7 +1535,7 @@ export function PlanningPage({ page, data, user, submit, request, busy, setError
               {field('dueDate', 'Due date', 'date', false)}
             </>
           )}
-          {page === 'Job Work Scrap' && <>{pick('jobWorkOrderId', 'Job Work Order', data.jobworkorders?.items || [], (x) => x.orderNumber)}{pick('batchId', 'Batch (optional)', data.productionbatches?.items || [], (x) => x.batchNumber, false)}{field('materialDescription', 'Scrap description')}{field('quantity', 'Scrap quantity', 'number')}<label>Unit<SearchSelect request={request} name="unit"><option>kg</option><option>pcs</option><option>gram</option><option>meter</option></SearchSelect></label><label>Scrap type<SearchSelect request={request} name="source"><option value="chips">Machining chips</option><option value="offcuts">Offcuts</option><option value="rejected_parts">Rejected parts</option><option value="other">Other</option></SearchSelect></label><label>Owner<SearchSelect request={request} name="ownership"><option value="customer">Customer-owned</option><option value="factory">Factory-owned by agreement</option></SearchSelect></label>{field('agreementReference', 'Ownership agreement reference', 'text', false)}</>}
+          {page === 'Job Work Scrap' && <>{pick('jobWorkOrderId', 'Job Work Order', openJobOrders, (x) => x.orderNumber)}{pick('batchId', 'Batch (optional)', openBatches, (x) => x.batchNumber, false)}{field('materialDescription', 'Scrap description')}{field('quantity', 'Scrap quantity', 'number')}<label>Unit<SearchSelect request={request} name="unit"><option>kg</option><option>pcs</option><option>gram</option><option>meter</option></SearchSelect></label><label>Scrap type<SearchSelect request={request} name="source"><option value="chips">Machining chips</option><option value="offcuts">Offcuts</option><option value="rejected_parts">Rejected parts</option><option value="other">Other</option></SearchSelect></label><label>Owner<SearchSelect request={request} name="ownership"><option value="customer">Customer-owned</option><option value="factory">Factory-owned by agreement</option></SearchSelect></label>{field('agreementReference', 'Ownership agreement reference', 'text', false)}</>}
         </div>
         <button className="primary" disabled={busy} type="submit">Save {page}</button>
       </form>

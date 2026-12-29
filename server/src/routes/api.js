@@ -525,14 +525,16 @@ router.get('/salesorders/fulfillment',asyncRoute(async(req,res)=>{
  const enriched=await enrichRecords(organizationId,orders,{products:true,customers:true});
  const rows=enriched.map(order=>{
   const sent=sentByOrder.get(String(order._id))||0;
-  return {...order,sentQuantity:sent,remainingQuantity:Math.max(0,order.quantity-sent)};
+  const remainingQuantity=Math.max(0,order.quantity-sent);
+  const isClosed=remainingQuantity<=0||['completed','closed','cancelled'].includes(order.status);
+  return {...order,sentQuantity:sent,remainingQuantity,isClosed};
  });
  res.json({items:rows,total:rows.length});
 }));
 router.get('/jobworkorders/fulfillment',asyncRoute(async(req,res)=>{
  const orders=await JobWorkOrder.find({organizationId:org(req)}).lean();
  const movements=await JobWorkMovement.aggregate([{$match:{organizationId:org(req)}},{$group:{_id:{order:'$jobWorkOrderId',direction:'$direction'},quantity:{$sum:'$quantity'}}}]);
- res.json({items:orders.map(order=>{const get=direction=>movements.find(x=>String(x._id.order)===String(order._id)&&x._id.direction===direction)?.quantity||0;return {...order,inwardQuantity:get('inward'),sentQuantity:get('outward'),remainingQuantity:Math.max(0,order.orderedQuantity-get('outward'))}}),total:orders.length});
+ res.json({items:orders.map(order=>{const get=direction=>movements.find(x=>String(x._id.order)===String(order._id)&&x._id.direction===direction)?.quantity||0;const sent=get('outward');const remainingQuantity=Math.max(0,order.orderedQuantity-sent);const isClosed=remainingQuantity<=0||['completed','closed','cancelled'].includes(order.status);return {...order,inwardQuantity:get('inward'),sentQuantity:sent,remainingQuantity,isClosed}}),total:orders.length});
 }));
 // Consolidated, role-scoped bootstrap endpoint (replaces 40+ waterfall requests with 1 fast cached payload).
 router.get('/bootstrap',asyncRoute(async(req,res)=>{
@@ -679,7 +681,29 @@ router.get('/dashboard/erp',asyncRoute(async(req,res)=>{
    const last=lastStepByBatch.get(String(rec.batchId));
    if(last&&String(last.setupStepId)===String(rec.setupStepId))finalMadeToday+=Number(rec.okQuantity||0);
   }
-  const activeBatches=batches.filter(b=>!['dispatched','rejected'].includes(b.status)&&(!b.productId?.category||prodCatSet.has(b.productId.category)));
+  // Exclude batches whose parent Sales Order or Job Work Order is closed/completed/cancelled OR fully delivered.
+  const [closedSalesOrders,closedJobOrders,openSalesOrders,openJobOrders,prodDispatches,prodJwOut]=await Promise.all([
+   SalesOrder.find({organizationId,status:{$in:['completed','cancelled']}}).select('_id').lean(),
+   JobWorkOrder.find({organizationId,status:{$in:['completed','closed','cancelled']}}).select('_id').lean(),
+   SalesOrder.find({organizationId,status:{$nin:['completed','cancelled']}}).select('_id quantity').lean(),
+   JobWorkOrder.find({organizationId,status:{$nin:['completed','closed','cancelled']}}).select('_id orderedQuantity').lean(),
+   Dispatch.aggregate([{$match:{organizationId,status:{$ne:'cancelled'}}},{$group:{_id:{orderId:'$orderId',batchId:'$batchId'},qty:{$sum:'$quantity'}}}]),
+   JobWorkMovement.aggregate([{$match:{organizationId,direction:'outward'}},{$group:{_id:'$jobWorkOrderId',qty:{$sum:'$quantity'}}}])
+  ]);
+  const batchToOrderId=new Map(batches.map(b=>[String(b._id),String(b.orderId)]));
+  const soSentMap=new Map();
+  for(const d of prodDispatches){
+   const oid=String(d._id.orderId||batchToOrderId.get(String(d._id.batchId))||'');
+   if(oid)soSentMap.set(oid,(soSentMap.get(oid)||0)+Number(d.qty||0));
+  }
+  const jwSentOutMap=new Map(prodJwOut.map(m=>[String(m._id),Number(m.qty||0)]));
+  const closedOrderIds=new Set([
+   ...closedSalesOrders.map(x=>String(x._id)),
+   ...closedJobOrders.map(x=>String(x._id)),
+   ...openSalesOrders.filter(o=>(soSentMap.get(String(o._id))||0)>=Number(o.quantity||0)).map(o=>String(o._id)),
+   ...openJobOrders.filter(o=>(jwSentOutMap.get(String(o._id))||0)>=Number(o.orderedQuantity||0)).map(o=>String(o._id))
+  ]);
+  const activeBatches=batches.filter(b=>!['dispatched','rejected'].includes(b.status)&&!closedOrderIds.has(String(b.orderId))&&(!b.productId?.category||prodCatSet.has(b.productId.category)));
   let onMachine=0;
   const setupBreakdown=[];
   for(const b of activeBatches){
@@ -819,17 +843,31 @@ router.get('/dashboard/erp',asyncRoute(async(req,res)=>{
    JobWorkOrder.find({organizationId,status:{$nin:['cancelled','completed','closed']}}).populate('customerId','name').populate('productId','name sku').lean(),
    ProductionBatch.find({organizationId,orderType:'sales'}).select('_id orderId').lean()
   ]);
+  const soIds=salesOrders.map(s=>s._id);
+  const batchIds=batches.map(b=>b._id);
+  const orderByBatch=new Map(batches.map(b=>[String(b._id),String(b.orderId)]));
   const [dispatches,jwMoves]=await Promise.all([
-   Dispatch.aggregate([{$match:{batchId:{$in:batches.map(b=>b._id)}}},{$group:{_id:'$batchId',qty:{$sum:'$quantity'}}}]),
-   JobWorkMovement.aggregate([{$match:{jobWorkOrderId:{$in:jobOrders.map(j=>j._id)},direction:'outward'}},{$group:{_id:'$jobWorkOrderId',qty:{$sum:'$quantity'}}}])
+   soIds.length||batchIds.length
+    ? Dispatch.aggregate([
+       {$match:{organizationId,status:{$ne:'cancelled'},$or:[{orderId:{$in:soIds}},{batchId:{$in:batchIds}}]}},
+       {$group:{_id:{orderId:'$orderId',batchId:'$batchId'},qty:{$sum:'$quantity'}}}
+      ])
+    : [],
+   jobOrders.length
+    ? JobWorkMovement.aggregate([{$match:{organizationId,jobWorkOrderId:{$in:jobOrders.map(j=>j._id)},direction:'outward'}},{$group:{_id:'$jobWorkOrderId',qty:{$sum:'$quantity'}}}])
+    : []
   ]);
-  const dispByBatch=new Map(dispatches.map(d=>[String(d._id),d.qty]));
-  const jwSentMap=new Map(jwMoves.map(m=>[String(m._id),m.qty]));
+  const sentByOrder=new Map();
+  for(const d of dispatches){
+   const oid=String(d._id.orderId||orderByBatch.get(String(d._id.batchId))||'');
+   if(oid)sentByOrder.set(oid,(sentByOrder.get(oid)||0)+Number(d.qty||0));
+  }
+  const jwSentMap=new Map(jwMoves.map(m=>[String(m._id),Number(m.qty||0)]));
   const pendingItems=[];
   let salesPendingAmount=0,jobWorkPendingAmount=0,salesPendingCount=0,jobWorkPendingCount=0,totalPendingQty=0;
 
   for(const so of salesOrders){
-   const sent=batches.filter(b=>String(b.orderId)===String(so._id)).reduce((s,b)=>s+(dispByBatch.get(String(b._id))||0),0);
+   const sent=sentByOrder.get(String(so._id))||0;
    const rem=Math.max(0,so.quantity-sent);
    if(rem<=0)continue;
    const unitPrice=Number(so.unitPrice||0);
@@ -906,7 +944,14 @@ router.post('/jobworkmovements',permit('owner','admin','store_user'),asyncRoute(
  }
  const doc=await JobWorkMovement.create({...d,organizationId:org(req),actorId:req.user.id});
  if(d.direction==='inward'&&order.status==='open'){order.status='in_progress';await order.save()}
- if(d.direction==='outward'&&outward+d.quantity===order.orderedQuantity){order.status='completed';await order.save()}
+ if(d.direction==='outward'&&outward+d.quantity>=order.orderedQuantity){
+  order.status='completed';
+  await order.save();
+  await Promise.all([
+   ManufacturingWorkOrder.updateMany({organizationId:org(req),orderId:order._id,orderType:'jobwork',status:{$nin:['cancelled']}},{$set:{status:'completed'}}),
+   ProductionBatch.updateMany({organizationId:org(req),orderId:order._id,orderType:'jobwork',status:{$nin:['rejected']}},{$set:{status:'dispatched'}})
+  ]);
+ }
  await audit(req,d.direction,'JobWorkMovement',doc);res.status(201).json(doc);
 }));
 router.get('/jobworkorders/:id/balance',asyncRoute(async(req,res)=>{
@@ -1032,6 +1077,21 @@ router.post('/dispatches',permit('owner','admin','store_user'),asyncRoute(async(
  }
  const dispatchNumber=d.dispatchNumber?.trim()||(await nextSequence(org(req),'disp','DSP'));
  const doc=await Dispatch.create({organizationId:org(req),batchId:batch?batch._id:null,orderId:order._id,productId:order.productId,customerId:order.customerId,unitPrice:Number(order.unitPrice||0),quantity:d.quantity,dispatchNumber,vehicleNumber:d.vehicleNumber,notes:d.notes});
+ // Auto-close Sales Order, linked Work Orders & Batches when delivered quantity meets ordered quantity.
+ // Receivables remain untouched inside Finance if invoice payment is still pending.
+ const totalSentAfter=Number(sent[0]?.total||0)+d.quantity;
+ if(totalSentAfter>=Number(order.quantity||0)){
+  await Promise.all([
+   SalesOrder.updateOne({_id:order._id,organizationId:org(req)},{$set:{status:'completed'}}),
+   ManufacturingWorkOrder.updateMany({organizationId:org(req),orderId:order._id,orderType:'sales',status:{$nin:['cancelled']}},{$set:{status:'completed'}}),
+   ProductionBatch.updateMany({organizationId:org(req),orderId:order._id,orderType:'sales',status:{$nin:['rejected']}},{$set:{status:'dispatched'}})
+  ]);
+ }else if(batch){
+  const batchDispatched=await Dispatch.aggregate([{$match:{organizationId:org(req),batchId:batch._id,status:{$ne:'cancelled'}}},{$group:{_id:null,total:{$sum:'$quantity'}}}]);
+  if(Number(batchDispatched[0]?.total||0)>=Number(batch.plannedQuantity||0)){
+   await ProductionBatch.updateOne({_id:batch._id,organizationId:org(req)},{$set:{status:'dispatched'}});
+  }
+ }
  audit(req,'create','Dispatch',doc).catch(()=>{});
  const [enriched]=await enrichRecords(org(req),[doc],{products:true,customers:true,orders:true,batches:true});
  res.status(201).json(enriched);

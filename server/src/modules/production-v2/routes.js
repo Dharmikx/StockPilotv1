@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting, ProductionBatch, ProductionRecord, SetupExecution, SetupRework } from '../../models/index.js';
+import { Dispatch, JobWorkMovement, JobWorkOrder, Machine, ManufacturingBOM, ManufacturingWorkOrder, Operator, Organization, ProcessRouting, ProductionBatch, ProductionRecord, SalesOrder, SetupExecution, SetupRework } from '../../models/index.js';
 import { permit } from '../../middleware/auth.js';
 import { asyncRoute, bad } from '../../lib/errors.js';
 import { owned, validId } from '../../lib/operations.js';
@@ -58,7 +58,7 @@ router.get(
   canRead,
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
-    const [workOrders, machines, operators, routings, boms, batches, setups, prodRecAgg, reworkAgg, company] = await Promise.all([
+    const [rawWorkOrders, machines, operators, routings, boms, batches, setups, prodRecAgg, reworkAgg, company, closedSO, closedJW, openSO, openJW, dispAgg, jwOutAgg] = await Promise.all([
       ManufacturingWorkOrder.find({ organizationId, status: { $nin: ['completed', 'cancelled'] } })
         .populate('productId', 'name sku unit')
         .sort({ createdAt: -1 })
@@ -79,7 +79,27 @@ router.get(
         { $group: { _id: { batchId: '$batchId', setupStepId: '$setupStepId' }, ok: { $sum: '$recoveredOk' }, rejected: { $sum: '$rejected' } } },
       ]),
       Organization.findById(organizationId).select('featureFlags').lean(),
+      SalesOrder.find({ organizationId, status: { $in: ['completed', 'cancelled'] } }).select('_id').lean(),
+      JobWorkOrder.find({ organizationId, status: { $in: ['completed', 'closed', 'cancelled'] } }).select('_id').lean(),
+      SalesOrder.find({ organizationId, status: { $nin: ['completed', 'cancelled'] } }).select('_id quantity').lean(),
+      JobWorkOrder.find({ organizationId, status: { $nin: ['completed', 'closed', 'cancelled'] } }).select('_id orderedQuantity').lean(),
+      Dispatch.aggregate([{ $match: { organizationId, status: { $ne: 'cancelled' } } }, { $group: { _id: { orderId: '$orderId', batchId: '$batchId' }, qty: { $sum: '$quantity' } } }]),
+      JobWorkMovement.aggregate([{ $match: { organizationId, direction: 'outward' } }, { $group: { _id: '$jobWorkOrderId', qty: { $sum: '$quantity' } } }]),
     ]);
+    const b2o = new Map(batches.map((b) => [String(b._id), String(b.orderId)]));
+    const soSent = new Map();
+    for (const d of dispAgg) {
+      const oid = String(d._id.orderId || b2o.get(String(d._id.batchId)) || '');
+      if (oid) soSent.set(oid, (soSent.get(oid) || 0) + Number(d.qty || 0));
+    }
+    const jwSent = new Map(jwOutAgg.map((m) => [String(m._id), Number(m.qty || 0)]));
+    const closedOrderSet = new Set([
+      ...closedSO.map((x) => String(x._id)),
+      ...closedJW.map((x) => String(x._id)),
+      ...openSO.filter((o) => (soSent.get(String(o._id)) || 0) >= Number(o.quantity || 0)).map((o) => String(o._id)),
+      ...openJW.filter((o) => (jwSent.get(String(o._id)) || 0) >= Number(o.orderedQuantity || 0)).map((o) => String(o._id)),
+    ]);
+    const workOrders = rawWorkOrders.filter((w) => !w.orderId || !closedOrderSet.has(String(w.orderId)));
 
     const recMap = new Map(prodRecAgg.map((r) => [`${r._id.batchId}:${r._id.setupStepId}`, r]));
     const rwMap = new Map(reworkAgg.map((r) => [`${r._id.batchId}:${r._id.setupStepId}`, r]));
@@ -261,14 +281,35 @@ router.get(
   canRead,
   asyncRoute(async (req, res) => {
     const organizationId = org(req);
-    const [openOrders, progressRows, spikes] = await Promise.all([
+    const [rawOpenOrders, progressRows, spikes, closedSO, closedJW, openSO, openJW, batches, dispAgg, jwOutAgg] = await Promise.all([
       ManufacturingWorkOrder.find({ organizationId, status: { $nin: ['completed', 'cancelled'] } })
         .populate('productId', 'name sku unit')
         .sort({ dueDate: 1, createdAt: -1 })
         .lean(),
       WorkOrderProgress.find({ organizationId }).populate('productId', 'name sku unit').lean(),
       getOrgRejectionBaselineAndSpikes(organizationId),
+      SalesOrder.find({ organizationId, status: { $in: ['completed', 'cancelled'] } }).select('_id').lean(),
+      JobWorkOrder.find({ organizationId, status: { $in: ['completed', 'closed', 'cancelled'] } }).select('_id').lean(),
+      SalesOrder.find({ organizationId, status: { $nin: ['completed', 'cancelled'] } }).select('_id quantity').lean(),
+      JobWorkOrder.find({ organizationId, status: { $nin: ['completed', 'closed', 'cancelled'] } }).select('_id orderedQuantity').lean(),
+      ProductionBatch.find({ organizationId }).select('_id orderId').lean(),
+      Dispatch.aggregate([{ $match: { organizationId, status: { $ne: 'cancelled' } } }, { $group: { _id: { orderId: '$orderId', batchId: '$batchId' }, qty: { $sum: '$quantity' } } }]),
+      JobWorkMovement.aggregate([{ $match: { organizationId, direction: 'outward' } }, { $group: { _id: '$jobWorkOrderId', qty: { $sum: '$quantity' } } }]),
     ]);
+    const b2o = new Map(batches.map((b) => [String(b._id), String(b.orderId)]));
+    const soSent = new Map();
+    for (const d of dispAgg) {
+      const oid = String(d._id.orderId || b2o.get(String(d._id.batchId)) || '');
+      if (oid) soSent.set(oid, (soSent.get(oid) || 0) + Number(d.qty || 0));
+    }
+    const jwSent = new Map(jwOutAgg.map((m) => [String(m._id), Number(m.qty || 0)]));
+    const closedOrderSet = new Set([
+      ...closedSO.map((x) => String(x._id)),
+      ...closedJW.map((x) => String(x._id)),
+      ...openSO.filter((o) => (soSent.get(String(o._id)) || 0) >= Number(o.quantity || 0)).map((o) => String(o._id)),
+      ...openJW.filter((o) => (jwSent.get(String(o._id)) || 0) >= Number(o.orderedQuantity || 0)).map((o) => String(o._id)),
+    ]);
+    const openOrders = rawOpenOrders.filter((w) => !w.orderId || !closedOrderSet.has(String(w.orderId)));
 
     const progMap = new Map(progressRows.map((p) => [String(p.workOrderId), p]));
     const cards = [];
