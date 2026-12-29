@@ -17,9 +17,20 @@ import {
   Snowflake,
   Moon,
   Sun,
+  LayoutGrid,
+  Home,
+  IndianRupee,
+  Users,
+  ShoppingCart,
+  Factory,
+  ShieldCheck,
+  Wrench,
+  Settings as SettingsIcon,
 } from 'lucide-react';
 import StockPilotMark from './components/intro/StockPilotMark.tsx';
 import { ModuleBanner, StockPilotLimeMark } from './components/RedesignArt.jsx';
+import AppLauncher from './components/AppLauncher.jsx';
+import NewRecordDrawer from './components/NewRecordDrawer.jsx';
 import './style.css';
 import './redesign.css';
 import { apiRequest as request } from './lib/api.js';
@@ -171,11 +182,14 @@ export default function App() {
   });
   const [sideMini, setSideMini] = useState(() => {
     try {
-      return localStorage.getItem('sp_side_mini') === '1';
+      const saved = localStorage.getItem('sp_side_mini');
+      return saved === null ? true : saved === '1';
     } catch {
-      return false;
+      return true;
     }
   });
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [drawerCloseSeq, setDrawerCloseSeq] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -421,7 +435,10 @@ export default function App() {
           if (Object.keys(updates).length) setData((prev) => ({ ...prev, ...updates }));
         });
       }
-      if (method === 'POST') void refreshInbox();
+      if (method === 'POST') {
+        void refreshInbox();
+        setDrawerCloseSeq((n) => n + 1);
+      }
       return true;
     } catch (e) {
       setError(e.message);
@@ -705,12 +722,26 @@ export default function App() {
   }
 
   const Form = ({ children, onSubmit, title }) => (
-    <form className="panel form" onSubmit={onSubmit}>
-      <h3>{title}</h3>
+    <form className="sp-drawer-form" onSubmit={onSubmit}>
       <div className="form-grid">{children}</div>
-      <button disabled={busy} className="primary"><Plus size={16} />{busy ? 'Saving…' : 'Submit'}</button>
+      <button disabled={busy} className="primary" style={{ marginTop: 12, width: '100%' }}>
+        <Plus size={16} />{busy ? 'Saving…' : (title || 'Save')}
+      </button>
     </form>
   );
+
+  const RAIL_ITEMS = [
+    { id: 'apps', label: 'Apps', icon: LayoutGrid, action: () => setLauncherOpen(true) },
+    { id: 'home', label: 'Home', icon: Home, group: 'Overview', page: 'Dashboard' },
+    { id: 'finance', label: 'Finance', icon: IndianRupee, group: 'Finance & Tally', page: 'Finance & Tally', subTab: 'gateway' },
+    { id: 'people', label: 'People', icon: Users, group: 'HR & Admin', page: 'HR & Admin', subTab: 'overview' },
+    { id: 'sales', label: 'Sales', icon: ShoppingCart, group: 'Sales & Orders', page: 'Sales Orders' },
+    { id: 'factory', label: 'Factory', icon: Factory, group: 'Production & Shopfloor', page: 'Production v2' },
+    { id: 'quality', label: 'Quality', icon: ShieldCheck, group: 'Quality & Engineering', page: 'Quality v2' },
+    { id: 'store', label: 'Store', icon: Boxes, group: 'Inventory & Store', page: 'Inventory' },
+    { id: 'tools', label: 'Tools', icon: Wrench, group: 'Toolroom', page: 'Toolroom' },
+    { id: 'admin', label: 'Admin', icon: SettingsIcon, group: 'Administration', page: 'Settings' },
+  ].filter((ri) => ri.id === 'apps' || visibleModules.some((m) => m.group === ri.group || m.page === ri.page));
 
   const sideQuery = sideFilter.trim().toLowerCase();
   const pinnedModules = visibleModules.filter((m) => pinnedIds.includes(m.id));
@@ -746,7 +777,44 @@ export default function App() {
         </div>
 
         <nav className="erp-nav">
-          {DOMAIN_GROUPS.map((grp) => {
+          {sideMini ? (
+            <div className="sp-rail">
+              {RAIL_ITEMS.map((ri) => {
+                const RIcon = ri.icon;
+                const isActive = ri.group && currentMod?.group === ri.group;
+                return (
+                  <button
+                    key={ri.id}
+                    type="button"
+                    className={`sp-rail-btn${isActive ? ' active' : ''}`}
+                    title={ri.label}
+                    onClick={() => {
+                      if (ri.action) {
+                        ri.action();
+                        return;
+                      }
+                      const first = visibleModules.find((m) => m.page === ri.page) || visibleModules.find((m) => m.group === ri.group);
+                      if (first) openModule(first);
+                    }}
+                  >
+                    <span className="sp-rail-icon"><RIcon size={18} /></span>
+                    <span className="sp-rail-label">{ri.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="erp-nav-item"
+                style={{ marginBottom: 6, background: 'rgba(124, 93, 250, 0.16)', color: '#c4b5fd', fontWeight: 700 }}
+                onClick={() => setLauncherOpen(true)}
+              >
+                <LayoutGrid size={16} />
+                <span>All modules</span>
+              </button>
+              {DOMAIN_GROUPS.map((grp) => {
             const grpMods = visibleModules.filter(
               (m) =>
                 m.group === grp.id &&
@@ -786,6 +854,8 @@ export default function App() {
               </div>
             );
           })}
+            </>
+          )}
         </nav>
 
         <div className="erp-side-footer">
@@ -1007,6 +1077,7 @@ export default function App() {
             onTogglePin={togglePin}
             onOpenSearch={() => setCmdOpen(true)}
             legacyDashboard={dashboard}
+            unreadCount={unread}
           />
         )}
 
@@ -1076,66 +1147,75 @@ export default function App() {
 
         {fields[page] && (
           <>
-            {canCreateBasic && (
-              <Form title={'Add ' + page.slice(0, -1).toLowerCase()} onSubmit={createBasic}>
-                {fields[page].map(([key, label, type]) => (
-                  <label key={key}>{label}<input name={key} type={type || 'text'} min={type === 'number' ? 0 : undefined} defaultValue={key === 'reorderPoint' ? 10 : undefined} required={!['location', 'email', 'phone', 'gstin', 'state'].includes(key)} /></label>
-                ))}
-                {page === 'Products' && (
-                  <>
-                    <label>
-                      Item category
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <select name="category" style={{ flex: 1 }} value={prodCat} onChange={(e) => setProdCat(e.target.value)}>
-                          {Object.entries(getCategoryMap(data.company?.company)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                        </select>
-                        <button type="button" className="small" onClick={() => setAddingCat((v) => !v)} title="Create new category">+ New</button>
-                      </div>
-                      {addingCat && (
-                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                          <input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="e.g. Castings / Fasteners" />
-                          <button type="button" className="small" disabled={busy || !newCatInput.trim()} onClick={addCustomCategory}>Add</button>
-                        </div>
-                      )}
-                    </label>
-                    <label>
-                      Stock unit
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <select name="unit" style={{ flex: 1 }} value={prodUnit} onChange={(e) => setProdUnit(e.target.value)}>
-                          {getStockUnits(data.company?.company, [prodUnit]).map((u) => <option key={u} value={u}>{u}</option>)}
-                        </select>
-                        <button type="button" className="small" onClick={() => setAddingUnit((v) => !v)} title="Create new unit">+ New</button>
-                      </div>
-                      {addingUnit && (
-                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                          <input value={newUnitInput} onChange={(e) => setNewUnitInput(e.target.value)} placeholder="e.g. pair, coil, sheet" />
-                          <button type="button" className="small" disabled={busy || !newUnitInput.trim()} onClick={addCustomUnit}>Add</button>
-                        </div>
-                      )}
-                    </label>
-                    <label>Specification / description<input name="description" maxLength={500} /></label>
-                  </>
-                )}
-              </Form>
-            )}
             <section className="panel">
               <div className="section-heading">
                 <h3>{page} <span className="count">{data[page.toLowerCase()]?.total || 0}</span></h3>
-                <ExportBar
-                  compact
-                  company={data.company?.company}
-                  filename={page.toLowerCase()}
-                  title={`${page} Directory`}
-                  sheetName={page}
-                  headers={page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']}
-                  rows={(data[page.toLowerCase()]?.items || []).map((x) =>
-                    page === 'Products'
-                      ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description || '', x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive']
-                      : page === 'Warehouses'
-                        ? [x.name, x.code, x.location || '']
-                        : [x.name, x.email || '', x.phone || ''],
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <ExportBar
+                    compact
+                    company={data.company?.company}
+                    filename={page.toLowerCase()}
+                    title={`${page} Directory`}
+                    sheetName={page}
+                    headers={page === 'Products' ? ['Name', 'SKU', 'Category', 'Specification', 'Unit', 'Reorder', 'Status'] : page === 'Warehouses' ? ['Name', 'Code', 'Location'] : ['Name', 'Email', 'Phone']}
+                    rows={(data[page.toLowerCase()]?.items || []).map((x) =>
+                      page === 'Products'
+                        ? [x.name, x.sku, getCategoryLabel(x.category, data.company?.company), x.description || '', x.unit, x.reorderPoint, x.active ? 'Active' : 'Inactive']
+                        : page === 'Warehouses'
+                          ? [x.name, x.code, x.location || '']
+                          : [x.name, x.email || '', x.phone || ''],
+                    )}
+                  />
+                  {canCreateBasic && (
+                    <NewRecordDrawer
+                      label={`New ${page.slice(0, -1)}`}
+                      title={`Add ${page.slice(0, -1)}`}
+                      subtitle={`Fill details to create a new ${page.slice(0, -1).toLowerCase()} record.`}
+                      closeSignal={drawerCloseSeq}
+                    >
+                      <Form title={`Create ${page.slice(0, -1)}`} onSubmit={createBasic}>
+                        {fields[page].map(([key, label, type]) => (
+                          <label key={key}>{label}<input name={key} type={type || 'text'} min={type === 'number' ? 0 : undefined} defaultValue={key === 'reorderPoint' ? 10 : undefined} required={!['location', 'email', 'phone', 'gstin', 'state'].includes(key)} /></label>
+                        ))}
+                        {page === 'Products' && (
+                          <>
+                            <label>
+                              Item category
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <select name="category" style={{ flex: 1 }} value={prodCat} onChange={(e) => setProdCat(e.target.value)}>
+                                  {Object.entries(getCategoryMap(data.company?.company)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                                </select>
+                                <button type="button" className="small" onClick={() => setAddingCat((v) => !v)} title="Create new category">+ New</button>
+                              </div>
+                              {addingCat && (
+                                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                  <input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="e.g. Castings / Fasteners" />
+                                  <button type="button" className="small" disabled={busy || !newCatInput.trim()} onClick={addCustomCategory}>Add</button>
+                                </div>
+                              )}
+                            </label>
+                            <label>
+                              Stock unit
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <select name="unit" style={{ flex: 1 }} value={prodUnit} onChange={(e) => setProdUnit(e.target.value)}>
+                                  {getStockUnits(data.company?.company, [prodUnit]).map((u) => <option key={u} value={u}>{u}</option>)}
+                                </select>
+                                <button type="button" className="small" onClick={() => setAddingUnit((v) => !v)} title="Create new unit">+ New</button>
+                              </div>
+                              {addingUnit && (
+                                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                  <input value={newUnitInput} onChange={(e) => setNewUnitInput(e.target.value)} placeholder="e.g. pair, coil, sheet" />
+                                  <button type="button" className="small" disabled={busy || !newUnitInput.trim()} onClick={addCustomUnit}>Add</button>
+                                </div>
+                              )}
+                            </label>
+                            <label>Specification / description<input name="description" maxLength={500} /></label>
+                          </>
+                        )}
+                      </Form>
+                    </NewRecordDrawer>
                   )}
-                />
+                </div>
               </div>
               <div className="tablewrap">
                 <table>
@@ -1194,11 +1274,10 @@ export default function App() {
         )}
 
         {page === 'Inventory' && (
-          <>
-            {canEdit && <Form title="Adjust inventory" onSubmit={adjust}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>}
-            <section className="panel">
-              <div className="section-heading">
-                <h3>Stock balances</h3>
+          <section className="panel">
+            <div className="section-heading">
+              <h3>Stock balances <span className="count">{stock.length}</span></h3>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <ExportBar
                   compact
                   company={data.company?.company}
@@ -1208,28 +1287,52 @@ export default function App() {
                   headers={['Product', 'SKU', 'Warehouse', 'On Hand', 'Reorder Point']}
                   rows={stock.map((x) => [x.productId?.name || '', x.productId?.sku || '', x.warehouseId?.name || '', x.quantity, x.productId?.reorderPoint ?? 0])}
                 />
+                {canEdit && (
+                  <NewRecordDrawer label="Adjust Stock" title="Adjust inventory" subtitle="Update warehouse balance with audit reason." closeSignal={drawerCloseSeq}>
+                    <Form title="Save Stock Adjustment" onSubmit={adjust}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>Warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Change in quantity (+ or −)<input required name="delta" type="number" step="1" placeholder="e.g. 20 or -3" /></label><label>Reason<input required name="reason" placeholder="Opening stock / correction" /></label></Form>
+                  </NewRecordDrawer>
+                )}
               </div>
-              <div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity <= x.productId?.reorderPoint ? 'danger' : ''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div></section>
-          </>
+            </div>
+            <div className="tablewrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th></tr></thead><tbody>{stock.map((x) => <tr key={x._id}><td>{x.productId?.name}</td><td>{x.productId?.sku}</td><td>{x.warehouseId?.name}</td><td className={x.quantity <= x.productId?.reorderPoint ? 'danger' : ''}>{x.quantity}</td><td>{x.productId?.reorderPoint}</td></tr>)}</tbody></table></div>
+          </section>
         )}
 
         {page === 'Transfers' && (
-          <>
-            {canEdit && <Form title="Transfer between warehouses" onSubmit={transfer}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect request={activeRequest} required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect request={activeRequest} required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity" /></label></Form>}
-            <section className="panel"><h3>How transfers work</h3><p className="muted">Both warehouse balances and audit ledger entries are updated in a single database transaction.</p></section>
-          </>
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h3>Stock Transfers</h3>
+                <p className="muted" style={{ margin: 0 }}>Both warehouse balances and audit ledger entries update in a single transaction.</p>
+              </div>
+              {canEdit && (
+                <NewRecordDrawer label="New Transfer" title="Transfer between warehouses" closeSignal={drawerCloseSeq}>
+                  <Form title="Execute Transfer" onSubmit={transfer}><label>Product<SearchSelect request={activeRequest} required name="productId">{select(products)}</SearchSelect></label><label>From warehouse<SearchSelect request={activeRequest} required name="fromWarehouseId">{select(warehouses)}</SearchSelect></label><label>To warehouse<SearchSelect request={activeRequest} required name="toWarehouseId">{select(warehouses)}</SearchSelect></label><label>Quantity<input required type="number" min="1" name="quantity" /></label></Form>
+                </NewRecordDrawer>
+              )}
+            </div>
+          </section>
         )}
 
         {page === 'Receiving' && (
-          <>
-            <section className="panel">
-              <h3>Goods Receiving (GRN)</h3>
-              <p className="muted">Select any open Purchase Order below — product, pending quantity, supplier, warehouse, and rate load automatically and generate a linked GRN.</p>
-            </section>
-            {orders.filter((po) => ['ordered', 'partial'].includes(po.status)).map((po) => <ReceivingForm key={po._id} po={po} products={products} busy={busy} submit={submit} />)}
-            <section className="panel">
-              <h3>Goods Receipt Notes (GRN Register · {(data['goods-receipts']?.items || []).length})</h3>
-              <div className="tablewrap">
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h3>Goods Receipt Notes (GRN Register · {(data['goods-receipts']?.items || []).length})</h3>
+                <p className="muted" style={{ margin: 0 }}>Click <strong>Receive PO (GRN)</strong> to auto-load any open Purchase Order and inward stock.</p>
+              </div>
+              <NewRecordDrawer label="Receive PO (GRN)" title="Receive open Purchase Orders" subtitle="Product, pending qty, supplier, warehouse & rate auto-load." closeSignal={drawerCloseSeq}>
+                <div style={{ display: 'grid', gap: 14 }}>
+                  {orders.filter((po) => ['ordered', 'partial'].includes(po.status)).map((po) => (
+                    <ReceivingForm key={po._id} po={po} products={products} busy={busy} submit={submit} />
+                  ))}
+                  {!orders.filter((po) => ['ordered', 'partial'].includes(po.status)).length && (
+                    <p className="muted">No open Purchase Orders waiting for receiving right now.</p>
+                  )}
+                </div>
+              </NewRecordDrawer>
+            </div>
+            <div className="tablewrap">
                 <table>
                   <thead><tr><th>GRN #</th><th>Linked PO</th><th>Supplier</th><th>Items Received</th><th>Challan</th><th>Status</th><th>Action</th></tr></thead>
                   <tbody>
@@ -1254,25 +1357,30 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
-            </section>
-          </>
+          </section>
         )}
 
         {page === 'Purchase Orders' && (
           <>
-            {canEdit && <Form title="Create purchase order" onSubmit={newOrder}><label>PO Number (auto if blank)<input name="poNumber" placeholder="Auto e.g. PO-2026-001" /></label><label>Supplier<SearchSelect request={activeRequest} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={activeRequest} required name="productId" lookup="products">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>}
             <section className="panel">
               <div className="section-heading">
-                <h3>Purchase orders</h3>
-                <ExportBar
-                  compact
-                  company={data.company?.company}
-                  filename="purchase-orders"
-                  title="Purchase Orders Register"
-                  sheetName="PurchaseOrders"
-                  headers={['Order #', 'Supplier', 'Status', 'Line Items', 'Total Value', 'Created']}
-                  rows={orders.map((po) => [po.poNumber || `PO-${po._id.slice(-6).toUpperCase()}`, po.supplierName || '', po.status, po.lines.length, po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0), date(po.createdAt)])}
-                />
+                <h3>Purchase orders <span className="count">{orders.length}</span></h3>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <ExportBar
+                    compact
+                    company={data.company?.company}
+                    filename="purchase-orders"
+                    title="Purchase Orders Register"
+                    sheetName="PurchaseOrders"
+                    headers={['Order #', 'Supplier', 'Status', 'Line Items', 'Total Value', 'Created']}
+                    rows={orders.map((po) => [po.poNumber || `PO-${po._id.slice(-6).toUpperCase()}`, po.supplierName || '', po.status, po.lines.length, po.lines.reduce((n, l) => n + l.quantity * l.unitCost, 0), date(po.createdAt)])}
+                  />
+                  {canEdit && (
+                    <NewRecordDrawer label="New Purchase Order" title="Create purchase order" subtitle="PO number auto-generates if left blank." closeSignal={drawerCloseSeq}>
+                      <Form title="Create Purchase Order" onSubmit={newOrder}><label>PO Number (auto if blank)<input name="poNumber" placeholder="Auto e.g. PO-2026-001" /></label><label>Supplier<SearchSelect request={activeRequest} required name="supplierId">{select(suppliers)}</SearchSelect></label><label>Receiving warehouse<SearchSelect request={activeRequest} required name="warehouseId">{select(warehouses)}</SearchSelect></label><label>Product<SearchSelect request={activeRequest} required name="productId" lookup="products">{select(products)}</SearchSelect></label><label>Quantity<input required name="quantity" type="number" min="1" /></label><label>Unit cost (₹)<input required name="unitCost" type="number" min="0" step="0.01" /></label></Form>
+                    </NewRecordDrawer>
+                  )}
+                </div>
               </div>
               <div className="tablewrap">
                 <table>
@@ -1468,6 +1576,7 @@ export default function App() {
       </main>
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} modules={visibleModules} onSelect={openModule} />
+      <AppLauncher open={launcherOpen} onClose={() => setLauncherOpen(false)} modules={visibleModules} onSelect={openModule} />
       <AmbientSnow active={snowOn} busy={busy} />
       <Suspense fallback={null}>
         <FactoryIntelligence request={activeRequest} user={user} currentPage={page} enabled={featureFlags?.factoryAI !== false} onNavigate={openModule} />

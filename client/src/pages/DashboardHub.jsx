@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { RefreshCw, Search, AlertTriangle, Star, ArrowUpRight } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { FactoryStreet } from '../components/RedesignArt.jsx';
+import IsometricShopFloor from '../components/IsometricShopFloor.jsx';
+import TodayTodoList from '../components/TodayTodoList.jsx';
 
 const money = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
@@ -25,6 +27,7 @@ export default function DashboardHub({
   onTogglePin,
   onOpenSearch,
   legacyDashboard = {},
+  unreadCount = 0,
 }) {
   const [erp, setErp] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -104,19 +107,49 @@ export default function DashboardHub({
 
       {err && <div className="error banner" onClick={() => setErr('')}>{err} <span>×</span></div>}
 
-      {/* Illustrated live Factory Street */}
-      <FactoryStreet
-        sections={sections}
-        prod={prod}
-        hr={hr}
-        fin={fin}
-        tool={tool}
-        orders={orders}
-        onJump={jump}
-      />
-      <p className="muted" style={{ margin: '6px 2px 16px', fontSize: 12 }}>
-        Tap any building (Shift Gate, Shop Floor, Dispatch Dock, Tool Shed, or Accounts) to jump straight in. Locked buildings indicate role-restricted modules.
-      </p>
+      {/* Top Row: Easy-to-render 3D Isometric Shop Floor + Today's Live To-Do List */}
+      <div className="sp-g2" style={{ marginBottom: 16, alignItems: 'stretch' }}>
+        {sections.includes('production') && prod ? (
+          <IsometricShopFloor prod={prod} onOpenModule={(p) => jump(p)} />
+        ) : (
+          <div style={{ display: 'grid' }}>
+            <FactoryStreet
+              sections={sections}
+              prod={prod}
+              hr={hr}
+              fin={fin}
+              tool={tool}
+              orders={orders}
+              onJump={jump}
+            />
+          </div>
+        )}
+        <TodayTodoList
+          user={user}
+          erp={erp}
+          lowStock={legacyDashboard.lowStock || []}
+          unreadCount={unreadCount}
+          onJump={jump}
+        />
+      </div>
+
+      {/* Illustrated live Factory Street (when production isometric is shown above) */}
+      {sections.includes('production') && prod && (
+        <>
+          <FactoryStreet
+            sections={sections}
+            prod={prod}
+            hr={hr}
+            fin={fin}
+            tool={tool}
+            orders={orders}
+            onJump={jump}
+          />
+          <p className="muted" style={{ margin: '6px 2px 16px', fontSize: 12 }}>
+            Tap any building (Shift Gate, Shop Floor, Dispatch Dock, Tool Shed, or Accounts) to jump straight in. Locked buildings indicate role-restricted modules.
+          </p>
+        </>
+      )}
 
       {/* Row 1: Job Card (Production) + Order Tickets (Pending Orders) */}
       <div className="sp-g2">
