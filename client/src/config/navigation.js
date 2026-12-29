@@ -331,6 +331,7 @@ export const MODULES = [
   { id: 'Material Lots', page: 'Material Lots', label: 'Material Lots (IQC)', group: 'Quality & Engineering', icon: Boxes, desc: 'Incoming material lot QC pass/fail', keywords: 'material lot incoming qc' },
   { id: 'Inspections', page: 'Inspections', label: 'Inspections (Serial QC)', group: 'Quality & Engineering', icon: CheckCircle2, desc: 'Multi-serial inspection reports & QC approval', keywords: 'inspection serial qc report' },
   { id: 'Quality v2', page: 'Quality v2', featureFlag: 'qualityV2', label: 'Quality Control, NCR & CAPA (v2)', group: 'Quality & Engineering', icon: CheckCircle2, desc: 'Live red reading tolerances, 1-tap NCR, lot traceability, gauges & 8D CAPA', keywords: 'quality ncr capa calibration gauge traceability pareto repeat defect' },
+  { id: 'Part Traceability', page: 'Part Traceability', label: 'Part Traceability & QR', group: 'Quality & Engineering', icon: ScanLine, desc: 'Scan QR with mobile camera or enter batch/serial/lot code to see full part birth certificate & print QR stickers', keywords: 'qr barcode scan scanner trace traceability serial batch lot birth certificate passport sticker label recall' },
 
   // --- INVENTORY & STORE ---
   { id: 'Inventory', page: 'Inventory', label: 'Stock Balances', group: 'Inventory & Store', icon: Boxes, desc: 'Live warehouse stock & manual adjustments', keywords: 'inventory stock balance adjust' },
@@ -358,9 +359,9 @@ export const MODULES = [
   { id: 'Settings', page: 'Settings', label: 'Settings & Module Toggles', group: 'Administration', icon: Settings, desc: 'Enable/disable advanced ERP modules & permissions', keywords: 'settings permissions feature flags basic advanced' },
 ];
 
-const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production v2', 'Maintenance v2', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders'];
-const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Stores v2', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Toolroom v2', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap'];
-const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections', 'Quality v2'];
+const prodPages = ['Dashboard', 'Machines', 'Operators', 'Setup Operations', 'Production v2', 'Maintenance v2', 'Production Batches', 'Production Records', 'Material Requisitions', 'Manufacturing BOM', 'Work Orders', 'Part Traceability'];
+const storePages = ['Dashboard', 'AI PDF Import', 'Products', 'Warehouses', 'Suppliers', 'Inventory', 'Stores v2', 'Purchase Orders', 'Receiving', 'Transfers', 'Movements', 'Material Lots', 'Sales Orders', 'Job Work Orders', 'Material Inwards', 'Material Outwards', 'Dispatches', 'Toolroom', 'Toolroom v2', 'Material Requisitions', 'Material Indents', 'Material Issues', 'Procurement Planning', 'Job Work Scrap', 'Part Traceability'];
+const qualityPages = ['Dashboard', 'Drawings', 'Product Master', 'Manufacturing BOM', 'Material Lots', 'Inspections', 'Quality v2', 'Part Traceability'];
 
 // Strict department-wise visibility: HR sees HR only, Production sees Production only, Quality sees Quality only, Workers see only Worker Portal.
 export const ROLE_ALLOWED_PAGES = {
@@ -368,12 +369,12 @@ export const ROLE_ALLOWED_PAGES = {
   production_supervisor: prodPages,
   production_user: prodPages,
   quality_manager: qualityPages,
-  qc_inspector: ['Dashboard', 'Drawings', 'Material Lots', 'Inspections', 'Quality v2'],
+  qc_inspector: ['Dashboard', 'Drawings', 'Material Lots', 'Inspections', 'Quality v2', 'Part Traceability'],
   store_manager: storePages,
   store_supervisor: storePages,
   store_user: storePages,
-  finance_manager: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
-  accountant: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers'],
+  finance_manager: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers', 'Part Traceability'],
+  accountant: ['Dashboard', 'Finance & Tally', 'Finance v2', 'AI PDF Import', 'Sales Orders', 'Purchase Orders', 'Customers', 'Suppliers', 'Part Traceability'],
   hr_manager: ['Dashboard', 'HR & Admin', 'HR v2'],
   hr_executive: ['Dashboard', 'HR & Admin', 'HR v2'],
   worker: [],

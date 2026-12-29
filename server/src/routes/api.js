@@ -202,6 +202,7 @@ const readPermissions={
  '/setuptransfers':[...prodRoles],
  '/setupreworks':[...prodRoles],
  '/dispatch-readiness':[...storeRoles,...prodRoles], '/auditlogs':['owner','admin'],
+ '/trace':['owner','admin',...prodRoles,...qualityRoles,...storeRoles,...financeRoles],
  '/documents':[...financeRoles,...storeRoles]
 };
 router.use((req,res,next)=>{if(req.method!=='GET'||req.user.role==='owner')return next();if(req.path==='/suppliers'&&req.user.permissions?.canCreateSupplier===true)return next();if((req.path==='/products'||req.path==='/products/lookup')&&req.user.permissions?.canCreateProduct===true)return next();const allowed=readPermissions[req.path];if(req.user.role==='viewer'&&!['/bootstrap','/notifications','/company'].includes(req.path))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));if(allowed&&!allowed.includes(req.user.role))return next(Object.assign(new Error('Insufficient permissions'),{status:403}));next()});
@@ -1115,6 +1116,234 @@ router.post('/productionbatches/:id/resolve-rework',permit('owner','admin','prod
  res.json({batch,recoveredOk:d.recoveredOk,rejected:d.rejected,notes:d.notes});
 }));
 router.get('/batches/:id/traceability',asyncRoute(async(req,res)=>{const batch=await owned(ProductionBatch,req.params.id,org(req));const filter={organizationId:org(req),batchId:batch.id};const [order,product,lots,records,inspections,dispatches]=await Promise.all([(batch.orderType==='jobwork'?JobWorkOrder:SalesOrder).findOne({_id:batch.orderId,organizationId:org(req)}).populate('customerId'),Product.findOne({_id:batch.productId,organizationId:org(req)}),MaterialLot.find({_id:{$in:batch.materialLotIds},organizationId:org(req)}),ProductionRecord.find(filter).populate('machineId','name code').populate('operatorId','name'),Inspection.find(filter).populate('inspectorId','name'),Dispatch.find(filter)]);res.json({batch,order,product,materialLots:lots,productionRecords:records,inspections,dispatches})}));
+
+// Universal physical-to-digital QR / Serial / Batch / Lot / Order / Dispatch traceability lookup.
+router.get('/trace/:code',asyncRoute(async(req,res)=>{
+ const organizationId=org(req);
+ const raw=String(req.params.code||'').trim();
+ if(!raw||raw.length>120)bad('Enter a valid traceability code',400);
+ const esc=raw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ const rx=new RegExp(`^${esc}$`,'i');
+
+ let matchedBy=null;
+ let matchedSerial=null;
+ let batches=[];
+ let directLots=[];
+ let directOrder=null;
+ let directOrderType='sales';
+ let directDispatch=null;
+
+ // 1. Try Production Batch
+ const hitBatch=await ProductionBatch.findOne({organizationId,batchNumber:rx}).lean();
+ if(hitBatch){
+  matchedBy='batch';
+  batches=[hitBatch];
+ }
+
+ // 2. Try Individual Serial Number inside Inspection reports
+ if(!matchedBy){
+  const hitInsp=await Inspection.findOne({organizationId,'serialInspections.serialNumber':rx}).lean();
+  if(hitInsp){
+   matchedBy='serial';
+   matchedSerial=(hitInsp.serialInspections||[]).find(s=>rx.test(String(s.serialNumber||'')))||null;
+   const b=await ProductionBatch.findOne({_id:hitInsp.batchId,organizationId}).lean();
+   if(b)batches=[b];
+  }
+ }
+
+ // 3. Try Material Lot Number
+ if(!matchedBy){
+  const hitLot=await MaterialLot.findOne({organizationId,lotNumber:rx}).populate('supplierId','name phone').populate('qcReviewedBy','name').lean();
+  if(hitLot){
+   matchedBy='lot';
+   directLots=[hitLot];
+   batches=await ProductionBatch.find({organizationId,materialLotIds:hitLot._id}).lean();
+  }
+ }
+
+ // 4. Try Sales Order or Job Work Order
+ if(!matchedBy){
+  const hitSO=await SalesOrder.findOne({organizationId,orderNumber:rx}).populate('customerId','name customerCode phone').populate('productId','name sku unit category').lean();
+  if(hitSO){
+   matchedBy='order';
+   directOrder=hitSO;
+   directOrderType='sales';
+   batches=await ProductionBatch.find({organizationId,orderId:hitSO._id,orderType:'sales'}).lean();
+  }else{
+   const hitJW=await JobWorkOrder.findOne({organizationId,orderNumber:rx}).populate('customerId','name customerCode phone').populate('productId','name sku unit category').lean();
+   if(hitJW){
+    matchedBy='order';
+    directOrder=hitJW;
+    directOrderType='jobwork';
+    batches=await ProductionBatch.find({organizationId,orderId:hitJW._id,orderType:'jobwork'}).lean();
+   }
+  }
+ }
+
+ // 5. Try Dispatch Number
+ if(!matchedBy){
+  const hitDisp=await Dispatch.findOne({organizationId,dispatchNumber:rx}).lean();
+  if(hitDisp){
+   matchedBy='dispatch';
+   directDispatch=hitDisp;
+   if(hitDisp.batchId){
+    const b=await ProductionBatch.findOne({_id:hitDisp.batchId,organizationId}).lean();
+    if(b)batches=[b];
+   }
+   if(!batches.length&&hitDisp.orderId){
+    batches=await ProductionBatch.find({organizationId,orderId:hitDisp.orderId}).lean();
+   }
+  }
+ }
+
+ // 6. Try Inspection Report Number
+ if(!matchedBy){
+  const hitReport=await Inspection.findOne({organizationId,reportNumber:rx}).lean();
+  if(hitReport){
+   matchedBy='inspection';
+   const b=await ProductionBatch.findOne({_id:hitReport.batchId,organizationId}).lean();
+   if(b)batches=[b];
+  }
+ }
+
+ if(!matchedBy){
+  return res.status(404).json({error:`No batch, serial, material lot, order, inspection, or dispatch found for "${raw}".`});
+ }
+
+ const primaryBatch=batches[0]||null;
+ const batchIds=batches.map(b=>b._id);
+ const lotIds=Array.from(new Set([...directLots.map(l=>String(l._id)),...batches.flatMap(b=>(b.materialLotIds||[]).map(String))]));
+ const orderId=directOrder?._id||primaryBatch?.orderId||directDispatch?.orderId||null;
+ const orderType=directOrder?directOrderType:(primaryBatch?.orderType||'sales');
+ const productId=primaryBatch?.productId||directOrder?.productId?._id||directOrder?.productId||directDispatch?.productId||null;
+
+ const [product,orderDoc,drawing,materialLots,setups,routing,productionRecords,inspections,dispatches,company]=await Promise.all([
+  productId?Product.findOne({_id:productId,organizationId}).select('name sku category unit').lean():null,
+  orderId?(orderType==='jobwork'?JobWorkOrder:SalesOrder).findOne({_id:orderId,organizationId}).populate('customerId','name customerCode phone').select('orderNumber customerId productId quantity orderedQuantity status createdAt processDescription').lean():null,
+  primaryBatch?.drawingId?Drawing.findOne({_id:primaryBatch.drawingId,organizationId}).select('drawingNumber revisions').lean():null,
+  lotIds.length?MaterialLot.find({_id:{$in:lotIds},organizationId}).populate('supplierId','name phone').populate('qcReviewedBy','name').lean():directLots,
+  batchIds.length?SetupExecution.find({organizationId,batchId:{$in:batchIds}}).sort({sequence:1}).lean():[],
+  primaryBatch?.routingId?ProcessRouting.findOne({_id:primaryBatch.routingId,organizationId}).select('revision steps').lean():null,
+  batchIds.length?ProductionRecord.find({organizationId,batchId:{$in:batchIds}}).populate('machineId','name code').populate('operatorId','name employeeCode').sort({recordDate:1,createdAt:1}).lean():[],
+  batchIds.length?Inspection.find({organizationId,batchId:{$in:batchIds}}).populate('inspectorId','name').populate('approvedBy','name').sort({createdAt:-1}).lean():[],
+  (batchIds.length||orderId)?Dispatch.find({organizationId,status:{$ne:'cancelled'},$or:[...(batchIds.length?[{batchId:{$in:batchIds}}]:[]),...(orderId?[{orderId}]:[])]}).sort({dispatchedAt:-1}).lean():(directDispatch?[directDispatch]:[]),
+  Organization.findById(organizationId).select('name phone address gstNumber').lean(),
+ ]);
+
+ // Recall impact: if material lots exist, show all OTHER batches & customers that used them!
+ let recallBatches=[];
+ if(lotIds.length){
+  const related=await ProductionBatch.find({organizationId,materialLotIds:{$in:lotIds},_id:{$nin:batchIds}}).select('batchNumber orderId orderType productId status plannedQuantity').limit(20).lean();
+  if(related.length){
+   const soIds=related.filter(r=>r.orderType!=='jobwork').map(r=>r.orderId);
+   const jwIds=related.filter(r=>r.orderType==='jobwork').map(r=>r.orderId);
+   const [relSO,relJW]=await Promise.all([
+    soIds.length?SalesOrder.find({organizationId,_id:{$in:soIds}}).populate('customerId','name').select('orderNumber customerId').lean():[],
+    jwIds.length?JobWorkOrder.find({organizationId,_id:{$in:jwIds}}).populate('customerId','name').select('orderNumber customerId').lean():[],
+   ]);
+   const ordMap=new Map([...relSO,...relJW].map(o=>[String(o._id),o]));
+   recallBatches=related.map(r=>({
+    batchNumber:r.batchNumber,
+    status:r.status,
+    plannedQuantity:r.plannedQuantity,
+    orderNumber:ordMap.get(String(r.orderId))?.orderNumber||'—',
+    customerName:ordMap.get(String(r.orderId))?.customerId?.name||'—',
+   }));
+  }
+ }
+
+ const setupSteps=setups.map(s=>{
+  const def=routing?.steps?.find(x=>String(x._id)===String(s.setupStepId));
+  return {
+   name:def?.name||`Setup ${s.sequence+1}`,
+   sequence:s.sequence,
+   receivedQuantity:s.receivedQuantity||0,
+   processedQuantity:s.processedQuantity||0,
+   transferredQuantity:s.transferredQuantity||0,
+  };
+ });
+
+ const latestApprovedQC=inspections.find(i=>i.overallResult==='pass'&&i.approvedAt)||null;
+ res.json({
+  query:raw,
+  matchedBy,
+  matchedSerial,
+  company,
+  product,
+  order:orderDoc?{
+   orderType,
+   orderNumber:orderDoc.orderNumber,
+   customerName:orderDoc.customerId?.name||'—',
+   customerCode:orderDoc.customerId?.customerCode||'',
+   orderedQty:orderDoc.quantity??orderDoc.orderedQuantity??0,
+   status:orderDoc.status,
+   processDescription:orderDoc.processDescription||'',
+   createdAt:orderDoc.createdAt,
+  }:null,
+  drawing:drawing?{drawingNumber:drawing.drawingNumber,revision:primaryBatch?.drawingRevision||''}:null,
+  batches:batches.map(b=>({
+   _id:b._id,
+   batchNumber:b.batchNumber,
+   status:b.status,
+   plannedQuantity:b.plannedQuantity,
+   actualQuantityProduced:b.actualQuantityProduced,
+   rejectedQuantity:b.rejectedQuantity,
+   reworkQuantity:b.reworkQuantity,
+   createdAt:b.createdAt,
+  })),
+  materialLots:materialLots.map(l=>({
+   lotNumber:l.lotNumber,
+   materialName:l.materialName,
+   quantity:l.quantity,
+   supplierName:l.supplierId?.name||'Direct / Unknown',
+   qcStatus:l.qcStatus,
+   qcReviewedBy:l.qcReviewedBy?.name||'',
+   qcReviewedAt:l.qcReviewedAt,
+   qcNotes:l.qcNotes||'',
+  })),
+  setups:setupSteps,
+  productionRecords:productionRecords.map(r=>({
+   _id:r._id,
+   recordDate:r.recordDate,
+   inTime:r.inTime,
+   outTime:r.outTime,
+   shift:r.shift,
+   machine:r.machineId?`${r.machineId.name} (${r.machineId.code})`:'Manual',
+   operator:r.operatorId?`${r.operatorId.name} (${r.operatorId.employeeCode})`:'—',
+   quantity:r.quantity,
+   okQuantity:r.okQuantity,
+   rejectedQuantity:r.rejectedQuantity,
+   reworkQuantity:r.reworkQuantity,
+  })),
+  inspections:inspections.map(i=>({
+   _id:i._id,
+   reportNumber:i.reportNumber,
+   inspectionType:i.inspectionType,
+   overallResult:i.overallResult,
+   okQuantity:i.okQuantity,
+   rejectedQuantity:i.rejectedQuantity,
+   reworkQuantity:i.reworkQuantity,
+   inspectorName:i.inspectorId?.name||'—',
+   approvedByName:i.approvedBy?.name||'',
+   approvedAt:i.approvedAt,
+   serialCount:(i.serialInspections||[]).length,
+   serialNumbers:(i.serialInspections||[]).slice(0,20).map(s=>s.serialNumber),
+  })),
+  latestApprovedQC:latestApprovedQC?{
+   reportNumber:latestApprovedQC.reportNumber,
+   approvedByName:latestApprovedQC.approvedBy?.name||latestApprovedQC.inspectorId?.name||'QC',
+   approvedAt:latestApprovedQC.approvedAt,
+  }:null,
+  dispatches:dispatches.map(d=>({
+   dispatchNumber:d.dispatchNumber,
+   quantity:d.quantity,
+   vehicleNumber:d.vehicleNumber||'',
+   status:d.status,
+   dispatchedAt:d.dispatchedAt,
+  })),
+  recallBatches,
+ });
+}));
 
 // Product master: routing versions, reusable stage-specific QC specs and partial setup transfers.
 router.post('/processroutings',permit('owner','admin','production_user'),asyncRoute(async(req,res)=>{

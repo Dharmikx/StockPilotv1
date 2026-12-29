@@ -58,6 +58,7 @@ const HRAdminSuite = React.lazy(() => import('./pages/HRAdminSuite.jsx'));
 const WorkerPortal = React.lazy(() => import('./pages/WorkerPortal.jsx'));
 const DashboardHub = React.lazy(() => import('./pages/DashboardHub.jsx'));
 const DocumentImportPage = React.lazy(() => import('./pages/DocumentImportPage.jsx'));
+const PartTraceabilityPage = React.lazy(() => import('./pages/PartTraceabilityPage.jsx'));
 const LandingPage = React.lazy(() => import('./pages/LandingPage.jsx'));
 const DemoGuidePage = React.lazy(() => import('./pages/DemoGuidePage.jsx'));
 const ProductionV2Page = React.lazy(() => import('./features/production-v2/ProductionV2Page.jsx'));
@@ -102,6 +103,7 @@ const PAGE_ENDPOINTS = {
   'Work Orders': ['manufacturingworkorders', 'salesorders', 'jobworkorders', 'products', 'manufacturingboms', 'processroutings', 'productionbatches'],
   'Procurement Planning': ['procurement/requirements', 'products'],
   'Job Work Scrap': ['jobworkscrap', 'jobworkorders', 'productionbatches'],
+  'Part Traceability': ['productionbatches', 'materiallots'],
   Team: ['team'],
   Settings: ['team'],
 };
@@ -118,12 +120,13 @@ function buildRouteHash(pageName, fTab = 'gateway', hTab = 'overview') {
 
 function parseRouteHash(hashStr = window.location.hash) {
   const clean = String(hashStr || '').replace(/^#\/?/, '');
-  if (!clean) return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview' };
+  if (!clean) return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview', traceCode: '' };
   const [prefix, arg] = clean.split('/');
-  if (prefix === 'finance') return { page: 'Finance & Tally', financeTab: decodeURIComponent(arg || 'gateway'), hrTab: 'overview' };
-  if (prefix === 'hr') return { page: 'HR & Admin', financeTab: 'gateway', hrTab: decodeURIComponent(arg || 'overview') };
-  if (prefix === 'module' && arg) return { page: decodeURIComponent(arg), financeTab: 'gateway', hrTab: 'overview' };
-  return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview' };
+  if (prefix === 'finance') return { page: 'Finance & Tally', financeTab: decodeURIComponent(arg || 'gateway'), hrTab: 'overview', traceCode: '' };
+  if (prefix === 'hr') return { page: 'HR & Admin', financeTab: 'gateway', hrTab: decodeURIComponent(arg || 'overview'), traceCode: '' };
+  if (prefix === 'trace' && arg) return { page: 'Part Traceability', financeTab: 'gateway', hrTab: 'overview', traceCode: decodeURIComponent(arg) };
+  if (prefix === 'module' && arg) return { page: decodeURIComponent(arg), financeTab: 'gateway', hrTab: 'overview', traceCode: '' };
+  return { page: 'Dashboard', financeTab: 'gateway', hrTab: 'overview', traceCode: '' };
 }
 
 export default function App() {
@@ -190,6 +193,7 @@ export default function App() {
   });
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [drawerCloseSeq, setDrawerCloseSeq] = useState(0);
+  const [traceCode, setTraceCode] = useState(initialRoute.traceCode || '');
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -537,6 +541,7 @@ export default function App() {
     setPage(mod.page);
     if (mod.page === 'Finance & Tally' && mod.subTab) setFinanceTab(mod.subTab);
     if (mod.page === 'HR & Admin' && mod.subTab) setHrTab(mod.subTab);
+    if (mod.traceCode !== undefined) setTraceCode(mod.traceCode);
     pushRoute(mod.page, nextFin, nextHr);
     setError('');
     setMobileMenu(false);
@@ -1112,6 +1117,15 @@ export default function App() {
           <DocumentImportPage request={activeRequest} onNavigate={openModule} company={data.company?.company} demoMode={isDemo} />
         )}
 
+        {page === 'Part Traceability' && (
+          <PartTraceabilityPage
+            request={activeRequest}
+            initialCode={traceCode}
+            recentBatches={data.productionbatches?.items || []}
+            recentLots={data.materiallots?.items || []}
+          />
+        )}
+
         {page === 'Production v2' && (
           <ProductionV2Page request={activeRequest} user={user} demoMode={isDemo} />
         )}
@@ -1548,12 +1562,12 @@ export default function App() {
         )}
 
         {['Job Work Orders', 'Material Inwards', 'Material Outwards'].includes(page) && <JobWorkPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={activeRequest} setError={setError} company={data.company?.company} />}
-        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} company={data.company?.company} />}
+        {page === 'Inspections' && <SerialInspectionPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} company={data.company?.company} onTrace={(code) => openModule({ page: 'Part Traceability', traceCode: code })} />}
         {page === 'Product Master' && <ProductMasterPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} />}
         {page === 'Setup Operations' && <SetupOperationsPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} />}
         {['Material Requisitions', 'Material Indents', 'Material Issues', 'Manufacturing BOM', 'Work Orders', 'Procurement Planning', 'Job Work Scrap'].includes(page) && <PlanningPage page={page} data={data} user={user} submit={submit} request={activeRequest} busy={busy} setError={setError} company={data.company?.company} />}
         {page === 'Toolroom' && <ToolroomPage data={data} user={user} busy={busy} submit={submit} request={activeRequest} company={data.company?.company} />}
-        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={activeRequest} setError={setError} company={data.company?.company} />}
+        {['Customers', 'Machines', 'Operators', 'Material Lots', 'Drawings', 'Sales Orders', 'Production Batches', 'Production Records', 'Dispatches'].includes(page) && <ManufacturingPage key={page} page={page} data={data} user={user} busy={busy} submit={submit} request={activeRequest} setError={setError} company={data.company?.company} onTrace={(code) => openModule({ page: 'Part Traceability', traceCode: code })} />}
         {page === 'Movements' && (
           <section className="panel">
             <div className="section-heading">

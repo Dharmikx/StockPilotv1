@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Download, Printer, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Download, Printer, Pencil, Trash2, QrCode } from 'lucide-react';
 import SearchSelect from '../components/SearchSelect.jsx';
 import ExportBar from '../components/ExportBar.jsx';
 import EditRecordModal from '../components/EditRecordModal.jsx';
@@ -123,7 +123,7 @@ export function ReceivingForm({ po, products, busy, submit }) {
   );
 }
 
-export function ManufacturingPage({ page, data, user, busy, submit, request, setError, company = null }) {
+export function ManufacturingPage({ page, data, user, busy, submit, request, setError, company = null, onTrace }) {
   const [selectedBatchId, setSelectedBatchId] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState('');
   const [dispatchOrderId, setDispatchOrderId] = useState('');
@@ -526,6 +526,17 @@ export function ManufacturingPage({ page, data, user, busy, submit, request, set
                 <tr key={x._id}>
                   <td>
                     <strong>{label(x)}</strong>
+                    {onTrace && ['Production Batches', 'Material Lots', 'Sales Orders', 'Dispatches'].includes(page) && (
+                      <button
+                        type="button"
+                        className="small"
+                        style={{ marginLeft: 8, padding: '2px 6px', fontSize: 11 }}
+                        title="Open QR Code & Full Traceability"
+                        onClick={() => onTrace(x.batchNumber || x.lotNumber || x.orderNumber || x.dispatchNumber)}
+                      >
+                        <QrCode size={11} /> QR
+                      </button>
+                    )}
                     <small style={{ display: 'block', opacity: 0.72 }}>
                       {page === 'Sales Orders' && `${x.customerName || custMap.get(String(x.customerId))?.name || 'Customer'} · ${x.productName || resolveProd(prodMap, x.productId)}`}
                       {page === 'Dispatches' && `${x.orderNumber ? 'SO: ' + x.orderNumber + ' · ' : ''}${x.productName || resolveProd(prodMap, x.productId)} · Qty ${x.quantity}`}
@@ -892,7 +903,7 @@ export function JobWorkPage({ page, data, user, busy, submit, request, setError,
   );
 }
 
-export function SerialInspectionPage({ data, user, busy, submit, request, company = null }) {
+export function SerialInspectionPage({ data, user, busy, submit, request, company = null, onTrace }) {
   const closedOrderSet = useMemo(() => buildClosedOrderSet(data), [data]);
   const batches = data.productionbatches?.items || [];
   const openBatches = batches.filter((b) => !isBatchClosed(b, closedOrderSet));
@@ -1009,7 +1020,7 @@ export function SerialInspectionPage({ data, user, busy, submit, request, compan
           )}
           </div>
         </div>
-        <div className="tablewrap"><table><thead><tr><th>Report</th><th>Stage</th><th>Serials</th><th>OK / Reject / Rework</th><th>Result</th><th>Approval</th></tr></thead><tbody>{inspections.map((x) => <tr key={x._id}><td>{x.reportNumber || x._id.slice(-8)}</td><td>{x.inspectionType}</td><td>{x.serialInspections?.length || x.inspectedQuantity}</td><td>{x.okQuantity} / {x.rejectedQuantity} / {x.reworkQuantity}</td><td>{x.overallResult}</td><td><button className="small" type="button" onClick={() => setViewReport(x)}>View report</button> {x.approvedAt ? 'Approved' : ['owner', 'admin', 'quality_manager'].includes(user.role) ? <button className="small" type="button" onClick={() => submit('/inspections/' + x._id + '/approve', {})}>Approve</button> : 'Pending'}</td></tr>)}</tbody></table></div></section>
+        <div className="tablewrap"><table><thead><tr><th>Report</th><th>Stage</th><th>Serials</th><th>OK / Reject / Rework</th><th>Result</th><th>Approval</th></tr></thead><tbody>{inspections.map((x) => <tr key={x._id}><td>{x.reportNumber || x._id.slice(-8)}{onTrace && x.reportNumber && <button type="button" className="small" style={{ marginLeft: 6, padding: '2px 6px', fontSize: 11 }} onClick={() => onTrace(x.reportNumber)} title="Open QR & Traceability"><QrCode size={11} /></button>}</td><td>{x.inspectionType}</td><td>{x.serialInspections?.length || x.inspectedQuantity}</td><td>{x.okQuantity} / {x.rejectedQuantity} / {x.reworkQuantity}</td><td>{x.overallResult}</td><td><button className="small" type="button" onClick={() => setViewReport(x)}>View report</button> {x.approvedAt ? 'Approved' : ['owner', 'admin', 'quality_manager'].includes(user.role) ? <button className="small" type="button" onClick={() => submit('/inspections/' + x._id + '/approve', {})}>Approve</button> : 'Pending'}</td></tr>)}</tbody></table></div></section>
       {viewReport && (
         <section className="panel">
           <div className="section-heading">

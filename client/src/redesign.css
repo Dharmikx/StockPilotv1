@@ -1682,6 +1682,249 @@ html.dark .sp-iso-pill-sub { fill: #94a3b8; }
   }
 }
 
+/* =====================================================================
+   Physical-to-Digital Part Traceability & Mobile Camera QR Scanner
+   ===================================================================== */
+.sp-trace-wrap {
+  display: grid;
+  gap: 14px;
+}
+
+.sp-trace-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.sp-trace-scan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 12px;
+}
+
+.sp-trace-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--sp-bg);
+  border: 1px solid var(--sp-line);
+  border-radius: 12px;
+  padding: 5px 6px 5px 12px;
+  color: var(--sp-mute);
+}
+
+.sp-trace-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none;
+  padding: 8px 4px;
+  color: var(--sp-ink);
+}
+
+.sp-trace-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.sp-trace-passport-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sp-trace-qr-box {
+  background: #ffffff;
+  border: 1.5px solid #0b1220;
+  border-radius: 10px;
+  padding: 8px;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: #0b1220;
+}
+
+.sp-trace-qr-box small {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0b1220 !important;
+}
+
+.sp-trace-approved-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--sp-okb);
+  color: var(--sp-ok);
+  border: 1px solid var(--sp-ok);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+.sp-trace-print-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--sp-line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sp-trace-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.sp-trace-kv {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.sp-trace-kv > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px dashed var(--sp-line);
+  padding-bottom: 5px;
+}
+
+.sp-trace-kv > div span {
+  color: var(--sp-mute);
+}
+
+.sp-trace-item {
+  border-bottom: 1px dashed var(--sp-line);
+  padding: 8px 0;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.sp-trace-item:last-child {
+  border-bottom: 0;
+}
+
+/* Mobile Camera QR Scanner Modal */
+.sp-qr-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background: rgba(5, 10, 25, 0.82);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 14px;
+}
+
+.sp-qr-modal {
+  width: min(440px, 100%);
+  background: var(--sp-card);
+  color: var(--sp-ink);
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--sp-line);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.sp-qr-head {
+  padding: 12px 14px;
+  background: #0b1220;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.sp-qr-iconbtn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+
+.sp-qr-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #020617;
+  overflow: hidden;
+}
+
+.sp-qr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sp-qr-frame {
+  position: absolute;
+  inset: 14% 20%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  box-shadow: 0 0 0 999px rgba(2, 6, 23, 0.35);
+  pointer-events: none;
+}
+
+.sp-qr-frame span {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: #d4ff24;
+  border-style: solid;
+  border-width: 0;
+}
+
+.sp-qr-frame span:nth-child(1) { top: -2px; left: -2px; border-top-width: 4px; border-left-width: 4px; border-top-left-radius: 10px; }
+.sp-qr-frame span:nth-child(2) { top: -2px; right: -2px; border-top-width: 4px; border-right-width: 4px; border-top-right-radius: 10px; }
+.sp-qr-frame span:nth-child(3) { bottom: -2px; left: -2px; border-bottom-width: 4px; border-left-width: 4px; border-bottom-left-radius: 10px; }
+.sp-qr-frame span:nth-child(4) { bottom: -2px; right: -2px; border-bottom-width: 4px; border-right-width: 4px; border-bottom-right-radius: 10px; }
+
+.sp-qr-status {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sp-blue);
+  margin: 10px 14px 0;
+}
+
+.sp-qr-foot {
+  padding: 12px 14px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sp-qr-upload {
+  cursor: pointer;
+  flex: 1;
+}
+
 @media (max-width: 1100px) {
   .sp-g2 { grid-template-columns: 1fr; }
 }
