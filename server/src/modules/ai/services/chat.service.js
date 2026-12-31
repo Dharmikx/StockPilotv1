@@ -20,6 +20,64 @@ function sseSend(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+// Fast, deterministic RBAC-scoped tool selection for common live ERP questions.
+// Avoids fragile LLM function-calling round-trips on direct queries like
+// "how many employees are in company?" and allows instant pure-text SSE streaming!
+function pickDeterministicTools(question = '', authorizedTools = []) {
+  const q = String(question || '').toLowerCase();
+  const allowed = new Set(authorizedTools.map((t) => t.name));
+  const picked = [];
+  const add = (name, args = {}) => {
+    if (allowed.has(name) && !picked.some((p) => p.name === name)) picked.push({ name, args });
+  };
+
+  if (/\b(employee|employees|staff|headcount|workers|people|roster)\b/.test(q)) {
+    add('listEmployees');
+    add('getAttendanceSummary');
+    if (/\b(company|how many|total)\b/.test(q)) add('getCompanyProfile');
+  }
+  if (/\b(company|organization|org|joining\s*code|company\s*code)\b/.test(q)) add('getCompanyProfile');
+  if (/\b(team|users|app\s*login|roles)\b/.test(q)) add('listTeamUsers');
+  if (/\b(customer|customers|client|clients)\b/.test(q)) add('listCustomers');
+  if (/\b(supplier|suppliers|vendor|vendors)\b/.test(q)) add('listSuppliers');
+  if (/\b(machine|machines|operator|operators)\b/.test(q)) add('listMachinesAndOperators');
+  if (/\b(breakdown|downtime)\b/.test(q)) add('getMachineDowntime');
+  if (/\b(production|output|manufactured|today'?s?\s+production)\b/.test(q)) add('getProductionSummary');
+  if (/\b(stock|inventory|low\s*stock|shortage)\b/.test(q)) add('getInventoryStatus', { lowStockOnly: /low|short/.test(q) });
+  if (/\b(quality|reject|rejection|ncr|inspection)\b/.test(q)) add('getQualityReport');
+  if (/\b(pending\s*order|open\s*order|sales\s*order|purchase\s*order|job\s*work)\b/.test(q)) add('getPendingOrders');
+  if (/\b(receivable|payable|profit|revenue|expense|p&l|cash|bank)\b/.test(q)) add('getReceivablesPayables');
+  if (/\bmy\s+(salary|attendance|leave|overtime|ot|in\s*time|out\s*time|payslip)\b/.test(q)) add('getMySelfServiceSummary');
+  return picked.slice(0, 4);
+}
+
+// Clean fallback summary directly from verified live ERP tool output if all LLM models fail.
+function formatLiveErpFallback(toolResults = []) {
+  const lines = ['**Live ERP Data** *(formatted directly from your database while AI summary model was unavailable)*:\n'];
+  for (const { tool, result } of toolResults) {
+    if (!result || result.error) continue;
+    if (tool === 'listEmployees') {
+      lines.push(`**Employees (${result.total ?? result.employees?.length ?? 0} total):**`);
+      if (result.employees?.length) {
+        lines.push('| Code | Name | Department | Designation | Status |');
+        lines.push('| --- | --- | --- | --- | --- |');
+        for (const e of result.employees.slice(0, 25)) {
+          lines.push(`| ${e.employeeCode || '—'} | ${e.name || '—'} | ${e.department || '—'} | ${e.designation || '—'} | ${e.status || '—'} |`);
+        }
+      }
+      lines.push('');
+    } else if (tool === 'getAttendanceSummary') {
+      lines.push(`**Attendance (${result.date}):** Total **${result.totalEmployees}** · Present **${result.present}** · Absent **${result.absent}** · On Leave **${result.onLeave}** · Unmarked **${result.unmarked}**\n`);
+    } else if (tool === 'getCompanyProfile' && result.company) {
+      const c = result.company;
+      lines.push(`**Company:** ${c.name} · Active Employees: **${result.counts?.activeEmployees ?? '—'}** · Users: **${result.counts?.appUsers ?? '—'}** · Machines: **${result.counts?.machines ?? '—'}**${c.joiningCode ? ` · Joining Code: \`${c.joiningCode}\`` : ''}\n`);
+    } else {
+      lines.push(`**${tool}:** \`${JSON.stringify(result).slice(0, 600)}\`\n`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export async function runChatSSE({ req, res, user, conversationId, messageText, moduleContext = 'Dashboard', machineContext = null }) {
   const started = Date.now();
   const cfg = getAIConfig();
@@ -204,41 +262,16 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
     let usedProvider = cfg.primaryProvider;
     let usedModel = cfg.models[intent.tier] || cfg.models.fast;
 
-    // 8. Tool-calling loop (max 3 hops) when ERP tools are enabled
+    // 8. Live ERP tool execution + streaming synthesis
     if (authorizedTools.length > 0) {
+      const directTools = pickDeterministicTools(messageText, authorizedTools);
       let workingMessages = [...messages];
       let gotFinalText = false;
-      for (let hop = 0; hop < cfg.maxToolHops; hop += 1) {
-        if (abortController.signal.aborted) break;
-        const isLastHop = hop === cfg.maxToolHops - 1;
-        // On final hop (or if we already ran tools and are synthesizing), allow clean text answer
-        const step = await generateWithRouting({
-          tier: intent.tier,
-          systemPrompt,
-          messages: workingMessages,
-          tools: isLastHop ? [] : authorizedTools,
-          signal: abortController.signal,
-        });
-        usedProvider = step.provider;
-        usedModel = step.model;
-        totalIn += step.usage?.inputTokens || 0;
-        totalOut += step.usage?.outputTokens || 0;
 
-        if (!step.toolCalls?.length) {
-          fullText = sanitizeOutput(step.text || '');
-          gotFinalText = Boolean(fullText.trim());
-          // Stream final synthesized answer cleanly in chunks for instant UI feel
-          const parts = fullText.match(/[\s\S]{1,80}/g) || [];
-          for (const chunk of parts) {
-            if (abortController.signal.aborted) break;
-            sseSend(res, 'token', { text: chunk });
-          }
-          break;
-        }
-
-        // Execute each requested tool safely through RBAC registry
+      if (directTools.length > 0) {
+        // Fast, bulletproof path: run authorized RBAC tools directly, then stream plain text synthesis (no flaky function-calling!)
         const toolResults = [];
-        for (const tc of step.toolCalls) {
+        for (const tc of directTools) {
           sseSend(res, 'tool_start', { name: tc.name });
           const result = await executeAuthorizedTool({
             name: tc.name,
@@ -257,29 +290,115 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
 
         workingMessages = [
           ...workingMessages,
-          { role: 'assistant', content: `I checked the authorized StockPilot ERP tools: ${toolResults.map((t) => t.tool).join(', ')}.` },
-          { role: 'user', content: `Authorized Live ERP Tool Results (answer the user directly using ONLY these real names, codes, and numbers in clean Markdown; do NOT call tools again unless essential data is still missing):\n${JSON.stringify(toolResults)}` },
+          {
+            role: 'user',
+            content: `Authorized Live StockPilot ERP Data (answer my previous question directly and accurately using ONLY these real numbers, names, and codes in clean Markdown):\n${JSON.stringify(toolResults)}`,
+          },
         ];
-      }
 
-      if (!gotFinalText && !abortController.signal.aborted && toolCallLog.length > 0) {
-        sseSend(res, 'status', { text: 'Formatting live ERP answer…' });
-        const finalStep = await generateWithRouting({
-          tier: 'fast',
-          systemPrompt,
-          messages: workingMessages,
-          tools: [],
-          signal: abortController.signal,
-        });
-        usedProvider = finalStep.provider;
-        usedModel = finalStep.model;
-        totalIn += finalStep.usage?.inputTokens || 0;
-        totalOut += finalStep.usage?.outputTokens || 0;
-        fullText = sanitizeOutput(finalStep.text || '');
-        const parts = fullText.match(/[\s\S]{1,80}/g) || [];
-        for (const chunk of parts) {
+        try {
+          for await (const ev of streamWithRouting({
+            tier: 'fast',
+            systemPrompt,
+            messages: workingMessages,
+            tools: [],
+            signal: abortController.signal,
+          })) {
+            if (abortController.signal.aborted) break;
+            if (ev.type === 'meta') {
+              usedProvider = ev.provider;
+              usedModel = ev.model;
+              sseSend(res, 'meta', { conversationId: String(conversation._id), routeTier: intent.tier, provider: usedProvider, model: usedModel });
+            } else if (ev.type === 'text') {
+              const cleanChunk = sanitizeOutput(ev.text);
+              fullText += cleanChunk;
+              gotFinalText = Boolean(fullText.trim());
+              sseSend(res, 'token', { text: cleanChunk });
+            } else if (ev.type === 'usage') {
+              totalIn += ev.usage?.inputTokens || 0;
+              totalOut += ev.usage?.outputTokens || 0;
+            }
+          }
+        } catch (llmErr) {
+          console.warn('[FactoryAI] Direct ERP synthesis LLM fallback triggered:', llmErr?.status || '', llmErr?.message || llmErr);
+          if (!gotFinalText && !abortController.signal.aborted) {
+            fullText = sanitizeOutput(formatLiveErpFallback(toolResults));
+            gotFinalText = true;
+            sseSend(res, 'token', { text: fullText });
+          }
+        }
+      } else {
+        // Open-ended ERP question: run tool-calling loop with safe plain-text fallback
+        for (let hop = 0; hop < cfg.maxToolHops; hop += 1) {
           if (abortController.signal.aborted) break;
-          sseSend(res, 'token', { text: chunk });
+          const isLastHop = hop === cfg.maxToolHops - 1;
+          const step = await generateWithRouting({
+            tier: intent.tier,
+            systemPrompt,
+            messages: workingMessages,
+            tools: isLastHop ? [] : authorizedTools,
+            signal: abortController.signal,
+          });
+          usedProvider = step.provider;
+          usedModel = step.model;
+          totalIn += step.usage?.inputTokens || 0;
+          totalOut += step.usage?.outputTokens || 0;
+
+          if (!step.toolCalls?.length) {
+            fullText = sanitizeOutput(step.text || '');
+            gotFinalText = Boolean(fullText.trim());
+            const parts = fullText.match(/[\s\S]{1,80}/g) || [];
+            for (const chunk of parts) {
+              if (abortController.signal.aborted) break;
+              sseSend(res, 'token', { text: chunk });
+            }
+            break;
+          }
+
+          const toolResults = [];
+          for (const tc of step.toolCalls) {
+            sseSend(res, 'tool_start', { name: tc.name });
+            const result = await executeAuthorizedTool({
+              name: tc.name,
+              rawArgs: tc.args,
+              user,
+              conversationId: conversation._id,
+            });
+            toolCallLog.push({
+              name: tc.name,
+              status: result.ok ? 'ok' : result.forbidden ? 'denied' : 'error',
+              durationMs: result.durationMs || 0,
+            });
+            sseSend(res, 'tool_end', { name: tc.name, ok: result.ok });
+            toolResults.push({ tool: tc.name, result: result.ok ? result.data : { error: result.error } });
+          }
+
+          workingMessages = [
+            ...workingMessages,
+            { role: 'assistant', content: `I checked the authorized StockPilot ERP tools: ${toolResults.map((t) => t.tool).join(', ')}.` },
+            { role: 'user', content: `Authorized Live ERP Tool Results (answer the user directly using ONLY these real names, codes, and numbers in clean Markdown; do NOT call tools again unless essential data is still missing):\n${JSON.stringify(toolResults)}` },
+          ];
+        }
+
+        if (!gotFinalText && !abortController.signal.aborted && toolCallLog.length > 0) {
+          sseSend(res, 'status', { text: 'Formatting live ERP answer…' });
+          const finalStep = await generateWithRouting({
+            tier: 'fast',
+            systemPrompt,
+            messages: workingMessages,
+            tools: [],
+            signal: abortController.signal,
+          });
+          usedProvider = finalStep.provider;
+          usedModel = finalStep.model;
+          totalIn += finalStep.usage?.inputTokens || 0;
+          totalOut += finalStep.usage?.outputTokens || 0;
+          fullText = sanitizeOutput(finalStep.text || '');
+          const parts = fullText.match(/[\s\S]{1,80}/g) || [];
+          for (const chunk of parts) {
+            if (abortController.signal.aborted) break;
+            sseSend(res, 'token', { text: chunk });
+          }
         }
       }
     } else {
@@ -369,6 +488,7 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
     console.error('[FactoryAI] Chat error:', {
       name: err?.name,
       status: err?.status || err?.code,
+      attempts: err?.attempts,
       message: err?.message,
     });
     if (err?.name !== 'AbortError') {
@@ -379,8 +499,9 @@ export async function runChatSSE({ req, res, user, conversationId, messageText, 
         userMsg = 'AI API key error: Please verify GEMINI_API_KEY in server environment variables.';
       } else if (status === 429 || /quota|rate.?limit|resource_exhausted/i.test(rawMsg)) {
         userMsg = 'AI provider quota/rate limit reached. Wait a minute or add a fresh API key.';
-      } else if (status === 404 || /not found|model.*not/i.test(rawMsg)) {
-        userMsg = 'Configured Gemini model was not found. Check GEMINI_MODEL in server environment variables.';
+      } else if (status === 404 || /models\/.*not found/i.test(rawMsg)) {
+        const tried = Array.isArray(err?.attempts) && err.attempts.length ? ` (tried: ${err.attempts.join(', ')})` : '';
+        userMsg = `No configured Gemini model was available on your API key${tried}. Set GEMINI_MODEL in server environment variables.`;
       } else if (status < 500 && rawMsg) {
         userMsg = rawMsg;
       } else if (/timeout|timed out|aborted/i.test(rawMsg)) {

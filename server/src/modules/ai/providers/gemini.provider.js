@@ -16,11 +16,14 @@ function toGeminiTools(tools = []) {
   if (!tools.length) return undefined;
   return [
     {
-      functionDeclarations: tools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        parametersJsonSchema: t.jsonSchema || { type: 'object', properties: {} },
-      })),
+      functionDeclarations: tools.map((t) => {
+        const schema = t.jsonSchema || { type: 'object', properties: {} };
+        const hasProps = schema.properties && Object.keys(schema.properties).length > 0;
+        // Omit empty parameter schemas — some Gemini endpoints reject empty objects in functionDeclarations.
+        return hasProps
+          ? { name: t.name, description: t.description, parametersJsonSchema: schema }
+          : { name: t.name, description: t.description };
+      }),
     },
   ];
 }
@@ -46,6 +49,30 @@ export class GeminiProvider extends BaseAIProvider {
 
   isConfigured() {
     return Boolean(getAIConfig().geminiApiKey);
+  }
+
+  async listModels() {
+    const ai = this._getClient();
+    const out = [];
+    try {
+      const pager = await ai.models.list();
+      for await (const m of pager) {
+        const rawName = String(m?.name || '').replace(/^models\//, '');
+        if (!rawName || !/gemini/i.test(rawName)) continue;
+        if (/embed|imagen|veo|tts|audio|live|aqa|robotics|computer/i.test(rawName)) continue;
+        const actions = m?.supportedActions || m?.supportedGenerationMethods || [];
+        if (actions.length && !actions.some((a) => /generateContent/i.test(String(a)))) continue;
+        out.push(rawName);
+      }
+    } catch (err) {
+      console.warn('[FactoryAI] models.list failed:', err?.message || err);
+    }
+    // Prefer fast flash models first
+    out.sort((a, b) => {
+      const score = (n) => (/flash-lite/i.test(n) ? 0 : /flash/i.test(n) ? 1 : /pro/i.test(n) ? 2 : 3);
+      return score(a) - score(b);
+    });
+    return out.slice(0, 6);
   }
 
   async generate({ model, systemPrompt, messages, tools = [], maxOutputTokens = 2048, temperature = 0.2, signal }) {
